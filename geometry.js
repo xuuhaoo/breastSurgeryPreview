@@ -622,9 +622,10 @@ function createGeometryEditor(meta) {
   // constrains the implant even when a second lobe overlaps in projection.
   function surfaceZ(segments,x,inside=false) {
     let front=inside ? Infinity : -Infinity;
-    for (const [x0,z0,x1,z1] of segments) {
+    for (const segment of segments) {
+      const x0=segment[0], x1=segment[2];
       if ((x-x0)*(x-x1)>0 || x1===x0) continue;
-      const z=z0+(z1-z0)*(x-x0)/(x1-x0);
+      const z=segment[1]+(segment[3]-segment[1])*(x-x0)/(x1-x0);
       front=inside ? Math.min(front,z) : Math.max(front,z);
     }
     return front===Infinity ? -Infinity : front;
@@ -893,6 +894,60 @@ function createGeometryEditor(meta) {
       for (let i=0;i<ids.length;i++) if (smoothing[i])
         for (let k=0;k<3;k++) vertices[3*ids[i]+k]+=next[3*i+k];
     }
+
+    // The tape fixes attachment points on the chest wall. Free material
+    // can roll below it. Use the original rows so a hanging surface keeps
+    // a smooth return, even when several rows share one standing height.
+    const load=region.layers.lower.effective===tissueThickness ? nominal : response(region.layers.lower.effective);
+    const lowerMotion=sampleField(load.insertion,0,-.30*height);
+    const sag=clamp(.18*projection-1.30*lowerMotion[1],0,.43*span*mm)/mm;
+    for (let i=0;i<ids.length;i++) {
+      const p=3*ids[i];
+      if (fixed.has(p) || sign*start[3*i]<.002) continue;
+      const t=(support[p+1]-under)/span;
+      if (t<=0 || t>=1) continue;
+      const u=(sign*support[p]-cx)/half-.10;
+      const area=smooth((1.35-Math.abs(u))/.55)*smooth((weights[i]-.25)/.5)*Math.exp(-1.5*u*u);
+      const free=smooth(t/.35)*smooth((1-t)/.61);
+      const prior=smooth((support[p+1]-start[3*i+1])/(.39*span));
+      vertices[p+1]-=sag*area*free*(1-.65*prior);
+    }
+    // Restore part of the cover compressed by the lower roll, with a
+    // single rounded envelope spanning both sides of the fitted crest.
+    if (shallow) {
+      for (let i=0;i<ids.length;i++) {
+        const p=3*ids[i];
+        if (fixed.has(p) || sign*start[3*i]<.002) continue;
+        const x=sign*vertices[p]*scale-Math.abs(axis);
+        const h=vertices[p+1]*scale-under*scale;
+        const u=x/(.0005*width);
+        const v=(h-span*scale*.86)/(.0005*height);
+        const drape=smooth((1.38-Math.abs(u))/.94)*smooth((h-.002)/.034)
+          *smooth((1.14-v)/.76)*smooth(weights[i]/.6);
+        vertices[p+2]+=shallow*drape*(.11+.055*smooth(-v/.37))*projection/mm;
+      }
+      // Spread excessive stretch over mobile material rows before the
+      // orientation guard. Avoid losing the crest to a single long edge.
+      for (let pass=0; pass<18; pass++) {
+        let changed=false;
+        for (let i=0;i<ids.length;i++) for (const j of neighbors[i]) {
+          if (j<=i || !(mobility[i]+mobility[j])) continue;
+          const a=3*i, b=3*j,p=3*ids[i], q=3*ids[j];
+          const x=vertices[p]-vertices[q], y=vertices[p+1]-vertices[q+1], z=vertices[p+2]-vertices[q+2];
+          const len=x*x+y*y+z*z;
+          const rest=(start[a]-start[b])**2+(start[a+1]-start[b+1])**2+(start[a+2]-start[b+2])**2;
+          if (len<=1.81**2*rest) continue;
+          const f=.46*(1-1.81*Math.sqrt(rest/len));
+          if (f>.0005) changed=true;
+          for (let axis=0;axis<3;axis++) {
+            const correction=f*(axis===0?x:axis===1?y:z);
+            vertices[p+axis]-=mobility[i]*correction;
+            vertices[q+axis]+=mobility[j]*correction;
+          }
+        }
+        if (!changed) break;
+      }
+    }
   }
 
   function placeImplant(preview, base, side, {implant:model, layers, sign, width:baseWidth}, scale, fixed) {
@@ -902,6 +957,13 @@ function createGeometryEditor(meta) {
     const up=Math.cos(model.pitch), tilt=Math.sin(model.pitch);
     const [ids,weights,neighbors]=patches[side];
     const n=ids.length, points=[], local=new Float32Array(size);
+    // Reuse the same transverse samples in each row and clearance pass.
+    const across=new Float64Array(57), thickness=new Float64Array(57);
+    for (let j=0;j<across.length;j++) {
+      const u=Math.cos(Math.PI*j/(across.length-1));
+      across[j]=u*model.width;
+      thickness[j]=(1-u*u)**model.exponent;
+    }
     // Only this patch can move in a clearance pass. Feathering an edit
     // across the sternum would invalidate the other side's clearance.
     const rest=preview.slice();
@@ -909,6 +971,7 @@ function createGeometryEditor(meta) {
       const p=3*id;
       rest[p]=base[p]; rest[p+1]=base[p+1]; rest[p+2]=base[p+2];
     }
+    const initialLimit=limitEdits(preview,rest);
     let before, limited=false, checked=false;
     // Mesh density jumps at the upper outer pole. Weight each sample by
     // its area and physical distance, and move only along the normal.
@@ -995,17 +1058,16 @@ function createGeometryEditor(meta) {
         const y=v*model.height/2000;
         const row=implantSection(model,v);
         const front=frontContour(local,y);
-        for (let j=0; j<=56; j++) {
-          const u=Math.cos(Math.PI*j/56);
-          const x=u*model.width*row.width/2000;
-          const z=depth*(.09+.91*row.front*(1-u*u)**model.exponent);
+        for (let j=0; j<(row.width?across.length:1); j++) {
+          const x=across[j]*row.width/2000;
+          const z=depth*(.09+.91*row.front*thickness[j]);
           let skin=surfaceZ(front,x,true);
           if (sign*x>.3*model.width/1000)
             skin=Math.min(skin,surfaceZ(front,x+sign*.002,true));
           if (sign*(model.x+cos*x+sin*(tilt*y+up*z))<0 || !Number.isFinite(skin)) {
             if (!checked) model.outOfBounds=true;
             if (before) preview.set(before);
-            return checked && limited;
+            return initialLimit || (checked && limited);
           }
           const need=z+.004-skin;
           if (need>0) {
@@ -1019,6 +1081,7 @@ function createGeometryEditor(meta) {
           }
         }
       }
+      const shellGaps=points.length;
       for (const {p,known} of Object.values(layers)) {
         if (known==null) continue;
         const row=implantSection(model,2000*local[p+1]/model.height);
@@ -1031,7 +1094,7 @@ function createGeometryEditor(meta) {
       }
 
       if (!points.length) {
-        if (checked) return limited;
+        if (checked) return initialLimit || limited;
         // Keep a valid fallback. Fairing changes the surface, so use the
         // same clearance test with its own iteration budget, exactly once.
         before=preview.slice();
@@ -1042,9 +1105,12 @@ function createGeometryEditor(meta) {
         continue;
       }
       if (pass===8 || points.some(q=>q[2]>depth)) {
-        if (!checked) model.outOfBounds=true;
+        if (!checked) {
+          model.outOfBounds=true;
+          if (points.length>shellGaps) model.coverageConflict=true;
+        }
         if (before) preview.set(before);
-        return checked && limited;
+        return initialLimit || (checked && limited);
       }
       // Spread just the missing clearance within this breast. Keep the
       // lower tape and sternum fixed. Recheck after limiting distortion.
@@ -1054,8 +1120,10 @@ function createGeometryEditor(meta) {
       for (let i=0;i<n;i++) {
         const p=3*ids[i], x=local[p], y=local[p+1];
         let amount=0;
-        for (const [a,b,gap] of points) {
-          const d2=(x-a)**2+(y-b)**2;
+        for (const point of points) {
+          const gap=point[2];
+          if (gap+.0015<=amount) continue;
+          const d2=(x-point[0])**2+(y-point[1])**2;
           if (d2<radius2) amount=Math.max(amount,(gap+.0015)*(1-d2/radius2)**2);
         }
         lift[i]=amount;
@@ -1076,12 +1144,12 @@ function createGeometryEditor(meta) {
         const amount=gain*lift[i]/scale;
         // Follow the slope of the dome near the rim. A purely axial
         // correction drags the medial skin away from the inner edge.
-        const across=.75*clamp(2000*local[p]/model.width,-1,1);
+        const outward=.75*clamp(2000*local[p]/model.width,-1,1);
         const rise=.12*clamp(2000*local[p+1]/model.height,-1,1);
         const axial=up+tilt*rise;
-        preview[p]+=(sin*axial+cos*across)*amount;
+        preview[p]+=(sin*axial+cos*outward)*amount;
         preview[p+1]+=(up*rise-tilt)*amount;
-        preview[p+2]+=(cos*axial-sin*across)*amount;
+        preview[p+2]+=(cos*axial-sin*outward)*amount;
       }
       if (limitEdits(preview,rest)) limited=true;
     }
@@ -1268,7 +1336,7 @@ function createGeometryEditor(meta) {
       for (const side of ['left', 'right']) {
         if (refs[side]) reshapeChest(preview,side,refs[side],values,scale,anatomy[side],support,fixed);
       }
-      if (limitEdits(preview,base)) limited=true;
+
       let previewPeak=peak;
       for (const side of ['left','right']) {
         const model=anatomy[side].implant;

@@ -256,6 +256,10 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 .tape input[type=number] {width:100%;display:block;text-align:left;margin-top:6px;background:var(--layer);border:1px solid #303845;border-radius:6px;padding:8px 10px;font-size:14px}
 .tape input::placeholder {color:#9ba9bc}
 #settings .warning {color:#efbc84}
+#implantLimit .fit-option {display:block;margin:6px 0 8px}
+#implantLimit .fit-option span {display:block;color:#d1dee8;margin:4px 0 7px}
+#implantLimit .change-implant {margin:0;white-space:normal}
+#effectNote button {pointer-events:auto;color:inherit;min-height:26px;padding:0 4px;font-size:inherit}
 #settings .row button {padding:0 3px;font-size:12px}
 /* Projected dimensions stay inside the model viewport and never capture drags. */
 .dimension-tag {

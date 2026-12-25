@@ -50,6 +50,7 @@ let meta, current, reference, renderer, camera, orbit, scene, ground;
 let display = 'solid', comparing = false, focused = false, spinning = false;
 let xray=false, implantView;
 let shadowCamera, shadowScene, homeDistance, dirty = true, noticeTimer;
+let dragUntil=0;
 const past = [], future = [];
 const pressed = (button, active) => button.setAttribute('aria-pressed', String(active));
 
@@ -129,7 +130,10 @@ function updateLandmarks() {
     const edge=Math.max(...tapePaths[1].points.map(q=>sign*q[0]));
     region.foldX=sign*Math.min(sign*x,edge-.005);
     if (mode==='none') continue;
+    // Concentric marks share a surface hit and its material coordinates.
+    const centered=mode==='both' && !offset('areolaX') && !offset('areolaY');
     for (const [index,kind] of ['areola','nipple'].entries()) {
+      if (index && centered) break;
       if (mode!==kind && mode!=='both') continue;
       let mx=x, my=y;
       if (!index) {
@@ -162,9 +166,12 @@ function updateLandmarks() {
         const {a,b,c}=hit.face;
         triangle.setFromAttributeAndIndices(hit.object.geometry.attributes.position,a,b,c);
         triangle.getBarycoord(hit.point,bary);
-        const mark=v.solid.material.uniforms.marks.value[(s==='left'?0:2)+index];
-        mark.w=index ? .0045 : .018;
-        v.anchors.set(mark,{a,b,c,weights:bary.clone()});
+        const anchor={a,b,c,weights:bary.clone()};
+        for (const k of centered?[0,1]:[index]) {
+          const mark=v.solid.material.uniforms.marks.value[(s==='left'?0:2)+k];
+          mark.w=k ? .0045 : .018;
+          v.anchors.set(mark,anchor);
+        }
       }
     }
   }
@@ -213,10 +220,78 @@ function showCoverage() {
   note.hidden=!xray;
   if (xray) {
     const outside=['left','right'].filter(side=>anatomy[side].implant?.outOfBounds);
-    note.textContent=outside.length ?
-      outside.map(side=>side==='left'?'左':'右').join('、')+'侧空间不足，已隐藏该侧透视' :
-      '站立位透视示意 · 胸壁位置为估计';
+    if (outside.length) {
+      const help=document.createElement('button');
+      const name=outside.length===2?'双侧':outside[0]==='left'?'左侧':'右侧';
+      help.textContent=name+'透视已隐藏 · 查看怎么调整';
+      help.onclick=()=>$('implantLimit')?.scrollIntoView({block:'center'});
+      note.replaceChildren(help);
+    } else note.textContent='站立位透视示意 · 胸壁位置为估计';
   }
+}
+
+// A nominal width alone cannot predict containment. Probe the same model
+// as the preview, one size per frame. A refresh detaches the old result
+// slot, cancelling its search without editing the plan or its history.
+function showImplantLimit(el) {
+  el.replaceChildren();
+  const blocked=new Map();
+  for (const s of ['left','right']) {
+    const code=state.refs[s];
+    if (!code) continue;
+    const {implant,width}=anatomy[s];
+    if (implant?.outOfBounds) {
+      if (!blocked.has(code)) blocked.set(code,[]);
+      blocked.get(code).push(s);
+    } else if (implant?.width>width*10) {
+      el.append((s==='left'?'左':'右')+'侧底宽 '+implant.width+' mm，超过模型基底 '+(width*10).toFixed(1)+' mm，边缘形变已受限。');
+    }
+  }
+  if (!blocked.size) return;
+  el.setAttribute('aria-live','polite');
+  for (const [code,affected] of blocked) {
+    const name=affected.length===2?'双侧':affected[0]==='left'?'左侧':'右侧';
+    const {sizes}=meta.catalog.find(g=>g.sizes.some(row=>row[0]===code));
+    const spec=sizes.find(row=>row[0]===code);
+    const narrower=sizes.filter(row=>row[2]<spec[2] && row[3]<=spec[3] && row[1]<spec[1])
+      .sort((a,b)=>b[1]-a[1]);
+    const hint=document.createElement('span');
+    hint.className='fit-option';
+    const conflict=affected.some(s=>anatomy[s].implant.coverageConflict);
+    const reason=conflict?'按已填的分区厚度，模型无法包住假体。':'假体超出模型可包覆范围。';
+    const result=document.createElement('span');
+    result.textContent='正在试算同系列更小的规格…';
+    hint.append(name+'透视已隐藏。'+reason,result);
+    el.append(hint);
+    function probe() {
+      if (!result.isConnected) return;
+      if (dragUntil) return requestAnimationFrame(probe);
+      const row=narrower.shift();
+      if (!row) {
+        result.textContent='同系列没有通过检查的更小规格。可试底宽更小的系列，或回到「术前调整」核对基底宽和覆盖厚度的单位。';
+        return;
+      }
+      const refs={...state.refs};
+      for (const s of affected) refs[s]=row[0];
+      const trial=evaluate({...state,refs}).anatomy;
+      if (affected.some(s=>trial[s].implant.outOfBounds)) return requestAnimationFrame(probe);
+      const changes=['底宽','高度','凸度'].map((label,i)=>label+' '+spec[i+2]+' → '+row[i+2]);
+      result.textContent='同系列 '+row[0]+' 可显示。'+changes.join('，')+' mm。';
+      const change=document.createElement('button');
+      change.className='change-implant';
+      change.textContent=name+'换为 '+row[1]+' cc 并透视';
+      change.onclick=()=>{
+        edit(()=>{
+          for (const s of affected) state.refs[s]=row[0];
+          if (step==='result' && !affected.includes(inspectionSide)) inspectionSide=affected[0];
+        });
+        if (!xray) $('xray').click();
+      };
+      hint.append(change);
+    }
+    setTimeout(probe,180);
+  }
+  el.append('保留实测数据。试算仅验证透视能否显示，不用于手术选型。');
 }
 
 // Mainland FZ/T 73012-2017 lists AA through G. Outside that table the
@@ -257,24 +332,7 @@ function showMeasurements() {
     $('landmarkNote').textContent=(limits.length ? '已到体表边界，模型显示'+limits.join('，')+'。输入值保留。' : '')+
       (angled.length ? angled.join('、')+'乳头靠外，贴肤线向内侧连接估计的下皱襞。' : '');
   }
-  if ($('implantLimit')) {
-    const edges = ['left','right'].filter(s=>{
-      const code=state.refs[s];
-      const spec=code && meta.catalog.flatMap(g=>g.sizes).find(r=>r[0]===code);
-      return spec && spec[2]>anatomy[s].width*10;
-    });
-    const outsideShell=['left','right'].filter(s=>anatomy[s].implant?.outOfBounds);
-    const warnings=[];
-    if (outsideShell.length) {
-      const names=outsideShell.map(k=>k==='left'?'左':'右').join('、');
-      warnings.push(names+'侧模型空间不足，已隐藏该侧假体透视。请核对体型、规格和覆盖厚度。');
-    }
-    if (edges.length) {
-      const names=edges.map(k=>k==='left'?'左':'右').join('、');
-      warnings.push(names+'侧假体底宽超出示意基底，边缘形变受到限制。请由医生核对实测边界。');
-    }
-    $('implantLimit').textContent=warnings.join('');
-  }
+  if ($('implantLimit')) showImplantLimit($('implantLimit'));
   const {bust,under,chestWidth,chestDepth}=state.values;
   const width=+tapePaths[1].width.toFixed(1), depth=+tapePaths[1].depth.toFixed(1);
   const paired=bust!=null && under!=null;
@@ -583,7 +641,7 @@ function prepareSurface(mask) {
 
 // Estimate a continuous normal field from surface area, instead of giving
 // dense and sparse regions unequal influence. Reject opposing surfaces.
-function softenNormals(geometry) {
+function softenNormals(geometry,dragging) {
   const {ids,blend,samples,areas}=refinement.at(-1).filter;
   const triangles=refinement[0].triangles;
   const p=geometry.attributes.position.array, n=geometry.attributes.normal.array;
@@ -596,8 +654,10 @@ function softenNormals(geometry) {
     const area=twiceArea(p,a,b,c);
     areas[a/3]+=area; areas[b/3]+=area; areas[c/3]+=area;
   }
-  for(let j=0;j<ids.length;j++) {
-    const a=ids[j], neighbors=nearby(a);
+  // The first-level samples form the prefix of the sorted filter.
+  const visible=dragging?samples:ids;
+  for(let j=0;j<visible.length;j++) {
+    const a=visible[j], neighbors=nearby(a);
     let nx=0,ny=0,nz=0;
     for(let k=0;k<neighbors.length;k++) {
       const b=neighbors[k];
@@ -620,7 +680,7 @@ function softenNormals(geometry) {
     result[a+1]=n[a+1]*(1-influence)+ny*factor;
     result[a+2]=n[a+2]*(1-influence)+nz*factor;
   }
-  for(const a of ids) {
+  for(const a of visible) {
     n[a]=result[a]; n[a+1]=result[a+1]; n[a+2]=result[a+2];
   }
 }
@@ -648,10 +708,13 @@ function contactShade(geometry, target) {
   }
 }
 
-function buildSurface(view) {
+function buildSurface(view,dragging=false) {
   let p=view.geometry.attributes.position.array, data=view.shading;
-  contactShade(view.geometry,data);
-  view.pending=false;
+  // Keep both subdivision passes for stable positions and anchors. While
+  // dragging, draw the coarser index with the last contact shading, then
+  // rebuild the full surface on release or when input pauses.
+  if (!dragging) contactShade(view.geometry,data);
+  view.pending=dragging;
   for (const {edges,degree,beta,coords,attributes} of refinement) {
     // The same interpolation keeps the shading continuous across new edges.
     for (const [input,output,stride] of [[p,coords,3],[data,attributes,1]]) {
@@ -678,8 +741,9 @@ function buildSurface(view) {
   position.array.set(p);
   shade.array.set(data);
   position.needsUpdate=shade.needsUpdate=true;
+  g.setIndex(dragging ? view.dragIndex : view.fullIndex);
   g.computeVertexNormals();
-  softenNormals(g);
+  softenNormals(g,dragging);
   g.boundingSphere=view.geometry.boundingSphere;
 }
 
@@ -927,7 +991,8 @@ function createScene() {
       }`
   });
   const fine=refinement.at(-1);
-  const index=new THREE.BufferAttribute(fine.triangles,1);
+  const fullIndex=new THREE.BufferAttribute(fine.triangles,1);
+  const dragIndex=new THREE.BufferAttribute(refinement[0].triangles,1);
   const chest=new THREE.BufferAttribute(fine.filter.mask,1);
   const lines = new THREE.MeshBasicMaterial({color:0x69e1d2, wireframe:true, transparent:true, opacity:.53});
   const dots = new THREE.PointsMaterial({color:0x94fcf1, size:.0038});
@@ -936,7 +1001,7 @@ function createScene() {
     geometry.setIndex(meta.indices);
     const surface = new THREE.Mesh(geometry, material);
     const smooth = new THREE.BufferGeometry();
-    smooth.setIndex(index);
+    smooth.setIndex(fullIndex);
     smooth.setAttribute('chest',chest);
     smooth.setAttribute('position',new THREE.BufferAttribute(new Float32Array(fine.count*3),3));
     smooth.setAttribute('shade',new THREE.BufferAttribute(new Float32Array(fine.count),1));
@@ -954,7 +1019,7 @@ function createScene() {
     const group = new THREE.Group();
     group.add(solid,wire,points);
     scene.add(group);
-    return {geometry,group,surface,solid,wire,points,caster,shadowMap,anchors:new Map(),shading:new Float32Array(meta.vertices)};
+    return {geometry,group,surface,solid,wire,points,caster,shadowMap,fullIndex,dragIndex,anchors:new Map(),shading:new Float32Array(meta.vertices)};
   }
   current = makeView();
   reference = makeView();
@@ -1236,6 +1301,10 @@ function positionGuides(w,h) {
 function render() {
   requestAnimationFrame(render);
   if (spinning) orbit.update();
+  if (dragUntil && performance.now()>=dragUntil) {
+    dragUntil=0;
+    dirty=true;
+  }
   if (!dirty) return;
   dirty = false;
   const w = canvas.clientWidth / (comparing ? 2 : 1), h = canvas.clientHeight;
@@ -1260,7 +1329,7 @@ function render() {
       renderer.setRenderTarget(null);
     }
     if (view.solid.visible && view.pending) {
-      buildSurface(view);
+      buildSurface(view,!!dragUntil && view.solid.geometry.hasAttribute('normal'));
       current.caster.visible=view===current;
       reference.caster.visible=view===reference;
       renderer.setRenderTarget(view.shadowMap);
@@ -1593,8 +1662,15 @@ function slider(parent, control, fields=keys(control[0])) {
     activate();
     refresh();
   }
-  range.oninput = () => assign(Number(range.value));
-  range.onchange = () => editing=false;
+  range.oninput = () => {
+    assign(Number(range.value));
+    dragUntil=performance.now()+140;
+  };
+  range.onchange = () => {
+    editing=false;
+    dragUntil=0;
+    dirty=true;
+  };
   number.onchange = () => {
     if (number.value!=='') {
       range.value = number.value;
@@ -1645,9 +1721,11 @@ function implantControls() {
       }
       el.append(info);
     }
-    el.insertAdjacentHTML('beforeend','<p class="warning" id="implantLimit"></p>');
   }
-  if (!group) return;
+  if (!group) {
+    el.insertAdjacentHTML('beforeend','<p class="warning" id="implantLimit"></p>');
+    return;
+  }
   const options = meta.catalog.filter(g => g.brand===group.brand);
   const row = group.sizes.find(r => r[0]===idx[0]);
   select(el,'系列',options.map(g=>[g.name,g.name]),group.name,name=>{
