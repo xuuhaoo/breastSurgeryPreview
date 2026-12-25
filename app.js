@@ -38,7 +38,6 @@ const settings = $('settings');
 const measureColors=['mint','amber','missing'].map(name=>
   parseInt(getComputedStyle(document.documentElement).getPropertyValue('--measure-'+name).trim().slice(1),16));
 const initial = {values:{body_000:-1, body_001:1.4}, refs:{}, tissue:{}, planes:{}, coverageModes:{}, markers:{}};
-const defaultNippleX=15;
 let state = structuredClone(initial);
 const chestSteps={before:'术前调整',implant:'选择假体',surgery:'选择术式',result:'效果呈现'};
 const preopGroups={measure:'测量与组织',shape:'身材调整',coverage:'覆盖厚度',landmarks:'乳头乳晕'};
@@ -186,6 +185,15 @@ function showCoverage() {
   if ($('xray').hidden || display!=='solid') xray=false;
   $('xray').setAttribute('aria-checked',String(xray));
   if (xray) updateImplants();
+  const profile=$('projectionProfile');
+  if (profile) {
+    const selected=active ? inspectionSide : side;
+    const key=selected==='both' ? ['left','right'].find(k=>
+      anatomy[k].implant && !anatomy[k].implant.outOfBounds) : selected;
+    const model=anatomy[key]?.implant;
+    profile.hidden=!xray || !model || model.outOfBounds;
+    if (!profile.hidden) drawProfile(profile,key,model);
+  }
   current.solid.material.uniforms.reveal.value=xray;
   const canContract=region.demo && ['dual','subpectoral'].includes(state.planes[s]);
   if (active && (!region.demo || (demo==='muscle' && !canContract))) demo='rest';
@@ -208,7 +216,7 @@ function showCoverage() {
     const outside=['left','right'].filter(s=>anatomy[s].implant?.outOfBounds);
     $('effectNote').textContent=outside.length ?
       outside.map(s=>s==='left'?'左':'右').join('、')+'侧无法完整容纳，已隐藏该侧透视' :
-      '站立位透视示意 · '+(partial?'部分厚度未知 · ':'')+'非实测形态';
+      '站立位透视示意 · '+(partial?'部分厚度未知 · ':'')+'胸壁位置为估计';
   }
   if (current.effect || effect) {
     current.pending=true;
@@ -293,7 +301,7 @@ function showMeasurements() {
   const unmatched=[];
   let fitNote='';
   if (paired && bust>under) {
-    fitNote='模型上胸围 '+base[0].toFixed(1)+' cm，下胸围 '+base[1].toFixed(1)+' cm。';
+    fitNote='模型上胸围 '+base[0].toFixed(1)+' cm，下胸围 '+base[1].toFixed(1)+' cm，围差 '+(base[0]-base[1]).toFixed(1)+' cm。';
     if (dimensions) fitNote+='下围截面宽 '+width.toFixed(1)+' cm，厚 '+depth.toFixed(1)+' cm。';
     if (base[0]!==bust) unmatched.push('上胸围');
     if (base[1]!==under) unmatched.push('下胸围');
@@ -367,6 +375,37 @@ function surfaceSection(p, [x,y,z], [nx,ny,nz], face) {
     next=crossing.to;
   }
   return ordered;
+}
+
+// Cut the two static body meshes through the implant axis. Work in the
+// implant's local millimetres so rotating the camera cannot shorten the
+// apparent projection. Both axes use the same scale.
+function drawProfile(el, side, model) {
+  const {x,y,z,yaw,pitch,height,projection,drop}=model;
+  const c=Math.cos(yaw), s=Math.sin(yaw), up=Math.cos(pitch), tilt=Math.sin(pitch);
+  function outline(view) {
+    const cut=surfaceSection(view.geometry.attributes.position.array,[x,y,z],[c,0,-s]);
+    return cut.map(({point:[a,b,d]})=>{
+      const along=(a-x)*s+(d-z)*c;
+      return (1000*(up*along-tilt*(b-y))).toFixed(1)+','+(1000*(up*(y-b)-tilt*along)).toFixed(1);
+    }).join(' ');
+  }
+  const front=[], rear=[];
+  for (let i=0;i<=80;i++) {
+    const v=Math.cos(Math.PI*i/80), row=implantSection(model,v);
+    const h=-v*height/2;
+    front.push([projection*(.09+.91*row.front),h]);
+    rear.push([projection*.09*(1-row.rear),h]);
+  }
+  const label=(side==='left'?'左':'右')+'侧'+(model.shape==='round'?'圆形':'水滴形')+'剖面';
+  el.innerHTML='<svg viewBox="-32 -105 220 210" role="img" aria-label="'+label+'，假体凸度 '+projection+' 毫米" fill="none" stroke-width="2">'+
+    '<path d="M0 -105V105" stroke="#8498ad" stroke-dasharray="3 5"/>'+
+    '<polygon points="'+front.concat(rear.reverse()).join(' ')+'" fill="#145d62" stroke="#58decc"/>'+
+    '<polygon points="'+outline(reference)+'" stroke="#ffbe68" stroke-dasharray="6 5"/>'+
+    '<polygon points="'+outline(current)+'" stroke="#edf5ff" stroke-width="2.5"/>'+
+    '<path transform="translate(0 '+drop*height/2+')" d="M0 -5V5M0 0H'+projection+'m0 -5V5" stroke="#91fff0"/></svg>'+
+    '<figcaption>'+label+'<b>假体凸度 '+projection+' mm</b>'+
+    '<span>术前体表</span><span>预览体表</span><span>估计支撑面</span></figcaption>';
 }
 
 function drawMeasurements() {
@@ -703,7 +742,7 @@ function updateImplants() {
     if (!mesh.visible || mesh.userData.model===model) continue;
     mesh.userData.model=model;
     mesh.position.set(model.x,model.y,model.z);
-    mesh.rotation.y=model.yaw;
+    mesh.rotation.set(model.pitch,model.yaw,0,'YXZ');
     mesh.scale.set(model.width/2000,model.height/2000,model.projection/1000);
     // Use the same horizontal sections as the shape and clearance solver.
     // Reserve a shallow curved rear within the nominal projection.
@@ -1607,9 +1646,16 @@ function implantControls() {
   el.append(search);
   el.insertAdjacentHTML('beforeend','<p class="availability">逐款在售情况未核实。选品牌会载入示例型号。</p>');
   if (different) {
-    const info = document.createElement('p');
-    info.textContent = '左侧 '+(idx[0] || '无')+'  ·  右侧 '+(idx[1] || '无');
-    el.append(info);
+    for (const [i,code] of idx.entries()) {
+      const info=document.createElement('p');
+      const row=sizes.find(r=>r[0]===code);
+      info.textContent=(i?'右':'左')+'侧 '+(code || '无');
+      if (row) {
+        info.append(document.createElement('br'),'底宽 '+row[2]+' · 高度 '+row[3]+' · 凸度 '+row[4]+' mm');
+      }
+      el.append(info);
+    }
+    el.insertAdjacentHTML('beforeend','<p class="warning" id="implantLimit"></p>');
   }
   if (!group) return;
   const options = meta.catalog.filter(g => g.brand===group.brand);
@@ -1625,8 +1671,9 @@ function implantControls() {
   data.className='dims';
   data.innerHTML = '<span>底宽<b>'+w+' mm</b></span><span>高度<b>'+h+' mm</b></span><span>凸度<b>'+p+' mm</b></span>';
   el.append(data);
-  const nominal=group.shape==='anatomic'?'水滴形':'圆形';
-  el.insertAdjacentHTML('beforeend','<p>目录标称为'+nominal+'。站立位示意将饱满区下移、上缘放缓。实际形态受凝胶特性和组织支撑影响，图中变化幅度仅供讲解。</p>');
+  const upright=group.shape==='anatomic' ? '水滴形假体的上极逐渐收窄，最厚处更靠下。' :
+    '圆形假体保留圆形底盘，最厚处略向下移，上极比水滴形更饱满。';
+  el.insertAdjacentHTML('beforeend','<p>站立位示意中，'+upright+'实际形态受凝胶特性和组织支撑影响。</p>');
   el.insertAdjacentHTML('beforeend','<p class="warning" id="implantLimit"></p><details><summary>规格的医学含义</summary><p>底宽与高度是产品左右和上下方向的尺寸。凸度是产品底面至最前点的距离。容量以 cc 标示，1 cc 等于 1 mL。它们不能直接换算成患者胸围、乳房突度变化或罩杯。</p><p>圆形与水滴形使用不同的曲面分布。这里只比较几何形状，未模拟表面工艺和凝胶材料的差异。</p></details>');
   const evidence = document.createElement('details');
   evidence.innerHTML='<summary>规格来源与适用范围</summary>';
@@ -1656,12 +1703,12 @@ function landmarkControls() {
     for(const s of sides()) state.markers[s]=value;
     if (value!=='none' && display!=='solid') document.querySelector('[data-display=solid]').click();
   }));
-  el.insertAdjacentHTML('beforeend','<p>小圆点表示乳头中心，浅色圆面表示乳晕范围。标记贴合体表，只在实体视图显示，大小仅供定位。左右以患者自身为准。</p>');
+  el.insertAdjacentHTML('beforeend','<p>小圆点表示乳头中心，浅色圆面表示乳晕范围。隐藏标记会保留胸前的柔和弧顶。左右按模型自身方向区分。</p>');
   const pos=section('术前位置微调');
   pos.insertAdjacentHTML('beforeend','<p class="warning" id="landmarkNote"></p>');
   pos.insertAdjacentHTML('beforeend','<p class="legend">先定位乳头，乳晕会随之移动。需要偏心时再单独调乳晕。负值分别向内、向下。</p>');
   markerControls.forEach(row=>slider(pos,row));
-  pos.insertAdjacentHTML('beforeend','<p>位置以模板估计点为起点。对比窗口中，标记跟随同一处网格移动。此处不预测术后乳头位置。</p>');
+  pos.insertAdjacentHTML('beforeend','<p>调整乳头位置时，局部弧顶和贴肤路径会跟随移动。对比视图中，标记跟随同一处网格。位置为估计值。</p>');
 }
 
 function planeControls() {
@@ -1701,7 +1748,9 @@ function planSummary() {
     if (row) {
       const model=document.createElement('small');
       model.textContent=code;
-      spec.append(model);
+      const dims=document.createElement('small');
+      dims.textContent='宽 '+row[2]+' · 高 '+row[3]+' · 凸 '+row[4]+' mm';
+      spec.append(model,dims);
     }
     plane.textContent=row?planeNames[state.planes[s]||'none']:'—';
     line.append(name,spec,plane);
@@ -1847,7 +1896,7 @@ function patientControls() {
       '<label>胸廓宽度<input id="chestWidth" type="number"></label>'+
       '<label>前后厚度<input id="chestDepth" type="number"></label></div>'+
       '<p>在下胸围同一高度，分别填写躯干最左到最右、最前到最后的直线距离。可只填一项。尺寸冲突时优先匹配围度。</p></details>'+
-      '<p id="measured"></p><p>填齐两项围度后，先按下胸围调整胸廓，再拟合上胸围。虚线和空白框内的数字显示模型当前尺寸。</p>'+
+      '<p id="measured"></p><p>下胸围确定胸廓大小。只改上胸围时，变化集中在胸前和乳房外缘，背部和腋下保持不动。虚线标注模型实测围度。</p>'+
       '<p class="method">自然站立，双臂放松，正常呼吸。软尺贴合不勒紧，背后保持水平。<br><b class="mint">上胸围</b> · 经过乳房最丰满处绕一周。<br><b class="amber">下胸围</b> · 在乳房下缘紧下方绕一周。</p>';
     sub.querySelector('details').open=state.values.chestWidth!=null || state.values.chestDepth!=null;
   }
@@ -1959,6 +2008,9 @@ function panel() {
       if (step==='surgery') planeControls();
       else resultControls();
     }
+    const summary=settings.querySelector('section');
+    (summary.querySelector('.dims, .selection') || summary.lastElementChild)
+      .insertAdjacentHTML('afterend','<figure id="projectionProfile" hidden></figure>');
   }
   showMeasurements();
   if (shapeControl && showShapeGuides) {
