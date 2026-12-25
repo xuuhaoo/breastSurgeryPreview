@@ -60,14 +60,12 @@ nav button i svg {width:21px;height:21px;stroke-width:1.5}
 nav button[aria-pressed="true"] {background:#1b3739;color:var(--accent)}
 nav button[aria-pressed="true"] i {color:inherit}
 nav button[aria-pressed="true"]:after {content:"";background:var(--accent);width:5px;height:5px;border-radius:50%;margin-left:auto}
-#parts {padding-bottom:18px;border-bottom:1px solid var(--edge)}
 #reset {border-top:1px solid var(--edge);border-radius:0;margin:10px 0 0;color:var(--muted);min-height:55px;font-size:13px}
 #reset i svg {width:17px}
 #stage {min-width:0;min-height:0;position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 48% 42%,#344553 0%,#232e3a 42%,#151c25 86%)}
 #stage:fullscreen {width:100vw;height:100vh}
 #viewer {width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 #viewer:active {cursor:grabbing}
-#viewer.brush {cursor:crosshair}
 .scene-head,.scene-foot {position:absolute;left:var(--gutter);right:var(--gutter);justify-content:space-between;pointer-events:none}
 .scene-head {top:22px}
 .scene-foot {bottom:20px;height:46px}
@@ -138,7 +136,6 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   #settings h3 {margin-bottom:10px}
   input[type=range] {margin:3px 0 9px}
   nav h3 {margin-top:15px;margin-bottom:7px}
-  #parts {padding-bottom:10px}
   .notice {min-height:43px}
 }
 @media (max-width:1120px) {
@@ -156,7 +153,7 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   main {grid-template-columns:1fr 285px;grid-template-rows:48px 1fr}
   nav {grid-column:1/-1;flex-direction:row;border-bottom:1px solid var(--edge);border-right:none;padding:0 9px;align-items:center;gap:4px}
   nav h3,nav button[aria-pressed="true"]:after {display:none}
-  #parts,#tools,.nav-scroll {display:flex;flex-direction:row;align-items:center;flex-shrink:0;padding:0;border:0;gap:3px}
+  #parts,.nav-scroll {display:flex;flex-direction:row;align-items:center;flex-shrink:0;padding:0;border:0;gap:3px}
   .nav-scroll {overflow-x:auto;flex:1;scrollbar-width:none}
   nav button,#reset {margin:0;min-height:36px;width:auto;font-size:12px}
   nav button i svg {width:17px;height:17px}
@@ -170,6 +167,8 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
 }
 @media (max-width:720px) {
   body {grid-template-rows:54px 1fr}
+  nav {padding-inline:5px}
+  nav button,#reset {gap:4px;padding-inline:6px}
   header {padding:0 10px;gap:4px}
   .brand {font-size:0}
   .brand b {font-size:16px;margin:0 3px 0 5px}
@@ -186,12 +185,14 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   h2 {font-size:16px}
   #settings .segments {margin-top:10px}
   #settings section {padding-top:10px}
-  #toolbar {padding:2px}
-  #toolbar button {min-height:25px;font-size:12px}
-  #viewTools button {min-height:28px;width:27px}
+  /* Keep the right comparison view clear of controls on a narrow screen. */
+  .scene-foot {bottom:5px;height:34px;left:6px;right:6px}
+  #toolbar {left:0;transform:none;width:min(53%,220px);padding:2px;gap:0}
+  #viewTools {flex-direction:row;right:6px;top:auto;bottom:5px;transform:none;width:min(44%,174px);gap:0}
+  #viewTools .line,#toolbar .line {display:none}
+  #viewTools button,#toolbar button {min-height:28px;flex:1;padding:0;font-size:12px}
   #toolbar i svg,#viewTools i svg {height:16px;width:16px}
   .scene-head {top:6px;left:12px;right:9px}
-  .scene-foot {bottom:5px;height:32px}
   .segments {padding:2px}
   #display button {min-height:23px}
   #divider {padding-top:40px}
@@ -326,6 +327,9 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
   .stepper button:not(:last-child)::after {display:none}
   .stepper {padding:2px 5px}
   #stepActions button {min-height:30px}
+}
+@media (max-width:350px) {
+  #parts button i {display:none}
 }
 @media (max-height:680px) and (max-width:720px) {
   main {grid-template-rows:44px minmax(155px,39%) 1fr}
