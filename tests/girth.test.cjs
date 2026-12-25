@@ -98,6 +98,29 @@ test('固定下围改变上围，只增加胸前的宽度和前凸，背部、�
   assert.ok(next.width>first.width+2 && next.depth>first.depth+2);
 });
 
+test('胸廓和胸前两次拟合叠加后，极端输入也不会使三角面相对初始体型翻转', () => {
+  function normal(v,a,b,c) {
+    const x=v[b]-v[a],y=v[b+1]-v[a+1],z=v[b+2]-v[a+2];
+    const u=v[c]-v[a],w=v[c+1]-v[a+1],h=v[c+2]-v[a+2];
+    return [y*h-z*w,z*u-x*h,x*w-y*u];
+  }
+  for (const [values,bust,under] of [
+    [{body_000:-1.1,body_001:-.4},80,50],
+    [{body_000:1.1,body_001:-.5},105,65],
+    [{...curve,left_outward:8,right_projection:10,left_lift:3,left_upper:8,right_lower:-2,waist:10,back:3},150,110]
+  ]) {
+    const start=new Float32Array(evaluate({values}).buffer);
+    const result=evaluate({values:{...values,bust,under}});
+    assert.ok(result.limited);
+    const end=new Float32Array(result.buffer);
+    for (let i=0;i<meta.indices.length;i+=3) {
+      const a=3*meta.indices[i],b=3*meta.indices[i+1],c=3*meta.indices[i+2];
+      const [x,y,z]=normal(start,a,b,c),[u,w,h]=normal(end,a,b,c);
+      assert.ok(x*u+y*w+z*h>0,'围度 '+bust+'/'+under+' 面 '+i/3);
+    }
+  }
+});
+
 // Intersect a front-view ray with the actual triangles, independently of the
 // editor's tape, support estimate and implant-local clearance checks.
 function frontAt(v,x,y) {
@@ -195,6 +218,31 @@ test('已知覆盖厚度无法容纳时只隐藏该侧透视，另一侧不受�
   const v=new Float32Array(a.buffer), w=new Float32Array(b.buffer);
   for (const id of meta.patches.right[0]) {
     for (let k=0;k<3;k++) assert.equal(v[3*id+k],w[3*id+k]);
+  }
+});
+
+test('双侧宽底盘的内缘均在体表内，后处理另一侧时不回拉已校验的网格', () => {
+  const values={...curve,bust:85,under:80};
+  for (const code of ['354-4009','354-4509']) {
+    const pair=evaluate({values,refs:{left:code,right:code}});
+    const v=new Float32Array(pair.buffer);
+    for (const side of ['left','right']) {
+      const {sign,implant:m}=pair.anatomy[side];
+      assert.ok(!m.outOfBounds);
+      const one=new Float32Array(evaluate({values,refs:{[side]:code}}).buffer);
+      for (const id of meta.patches[side][0]) {
+        for (let k=3*id;k<3*id+3;k++) assert.equal(v[k],one[k],code+' '+side+' 顶点 '+id);
+      }
+      for (const h of [-.1,0,.1,.2]) for (const u of [.9,.96,.98,.99,.999,1]) {
+        const row=implantSection(m,h);
+        const x=-sign*u*row.width*m.width/2000, y=h*m.height/2000;
+        const z=m.projection/1000*(.09+.91*row.front*(1-u*u)**m.exponent);
+        const d=y*Math.sin(m.pitch)+z*Math.cos(m.pitch);
+        const skin=frontAt(v,m.x+x*Math.cos(m.yaw)+d*Math.sin(m.yaw),
+          m.y+y*Math.cos(m.pitch)-z*Math.sin(m.pitch));
+        assert.ok(skin>m.z-x*Math.sin(m.yaw)+d*Math.cos(m.yaw));
+      }
+    }
   }
 });
 
@@ -321,11 +369,13 @@ test('外上缘折角回归，水平每 1° 扫一圈，俯仰从 −90° 至 90
   const ids=[...members], x=new Float64Array(meta.vertices), y=x.slice(), z=x.slice();
   const N=601, edge=new Float64Array(2*N), distance=edge.slice(), source=new Int32Array(2*N);
   const eye=550/.49, d=8;
-  for (const [bust,under,code,t] of [[85,80,'ERSC-440Q',20],[85,80,'334-1203',20],
+  for (const [bust,under,code,t] of [[90,70,'ERSF-500Q',20],[85,80,'ERSF-500Q',20],
+       [85,80,'ERSC-440Q',20],[85,80,'334-1203',20],
        [85,80,'ERSF-355Q',8],[100,80,'ERSC-440Q',20],[120,90,'ERSC-440Q',20]]) {
     const {buffer,anatomy}=evaluate({values:{...curve,bust,under,left_tissueThickness:t,right_tissueThickness:t},
       refs:{left:code,right:code}});
     const v=new Float32Array(buffer), check=new Uint8Array(meta.vertices);
+    for (const {implant:m} of Object.values(anatomy)) assert.ok(!m.outOfBounds,code);
     for (const id of ids) {
       const {implant:m,sign}=v[3*id]>0?anatomy.left:anatomy.right;
       const dx=v[3*id]-m.x, dy=v[3*id+1]-m.y, dz=v[3*id+2]-m.z;
@@ -337,7 +387,7 @@ test('外上缘折角回归，水平每 1° 扫一圈，俯仰从 −90° 至 90
     }
     const limit=bust===85?15:19;
     let count=0;
-    for (let pitch=-90;pitch<=90;pitch+=15) for (let yaw=0;yaw<360;yaw++) {
+    for (const pitch of [-90,-75,-60,-45,-30,-15,0,15,21,30,45,60,75,90]) for (let yaw=0;yaw<360;yaw++) {
       const a=yaw*Math.PI/180, b=pitch*Math.PI/180;
       const c=Math.cos(a), s=Math.sin(a), up=Math.cos(b), tilt=Math.sin(b);
       for (const id of ids) {
@@ -361,6 +411,16 @@ test('外上缘折角回归，水平每 1° 扫一圈，俯仰从 −90° 至 90
             edge[i]=side;
             source[i]=f<.5?p:q;
             distance[i]=z[p]+f*(z[q]-z[p]);
+          }
+        }
+      }
+      // From slightly above, a second bulge can have no sharp corner.
+      // Test each outer-to-lower arc against the chord across the recess.
+      if (code==='ERSF-500Q' && under===70 && pitch===21 && yaw===0) {
+        for (const center of [300,N+300]) {
+          for (let i=center-78;i<=center-34;i++) {
+            const dip=(edge[i-14]+edge[i+14])/2-edge[i];
+            assert.ok(Number.isFinite(dip) && dip<1,'外侧弧线回凹 '+dip+' mm');
           }
         }
       }

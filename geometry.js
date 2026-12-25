@@ -199,12 +199,11 @@ function createGeometryEditor(meta) {
 
   // Calibrate the ribcage from the lower tape only. The upper target never
   // scales the back, axilla or sides. Preserve the preset's asymmetry.
-  function fitThorax(vertices, values, scale, fold) {
+  function fitThorax(vertices, original, values, scale, fold) {
     const {under, chestWidth, chestDepth}=values;
     const section={points:[]};
     const initial=circumference(vertices,fold,scale,section);
     const {width,depth,centerZ}=section;
-    const original=vertices.slice();
     const both=chestWidth!=null && chestDepth!=null;
     const band=[];
     for (let i=0;i<torsoStrength.length;i++) {
@@ -381,9 +380,9 @@ function createGeometryEditor(meta) {
       levels[0]=tape/2;
     }
     stand();
-    if (target==null) return limitEdits(vertices,original);
+    if (target==null) return;
     const initial=circumference(vertices,levels[0],scale);
-    if (Math.abs(target-initial)<.005) return limitEdits(vertices,original);
+    if (Math.abs(target-initial)<.005) return;
     const expanding = target > initial;
     // Use added geometric volume to widen the return arc of the lower
     // pole independently of the gravity field.
@@ -403,7 +402,7 @@ function createGeometryEditor(meta) {
       const [ids,weights]=patch;
       const [cx,cy,cz]=fit[name].point;
       const span = cy - fold;
-      if (span < .02 || Math.abs(cx) < .02 || cz < .02) return limitEdits(vertices,original);
+      if (span < .02 || Math.abs(cx) < .02 || cz < .02) return;
       const start = offsets.length;
       // With more projection the lower pole carries more of the width.
       const fullness=smooth(((target-initial)/(scale*100*span)-1)/1.6);
@@ -581,7 +580,6 @@ function createGeometryEditor(meta) {
       }
       amount=lo+(hi-lo)*clamp((target-lowTape)/(highTape-lowTape),.02,.98);
     }
-    return limitEdits(vertices, original);
   }
 
   // The outer chest can cross the same (x,y) several times. Keep each
@@ -897,28 +895,40 @@ function createGeometryEditor(meta) {
     }
   }
 
-  function placeImplant(preview, base, side, {implant:model, layers, sign}, scale, fixed) {
+  function placeImplant(preview, base, side, {implant:model, layers, sign, width:baseWidth}, scale, fixed) {
     const depth=model.projection/1000;
     const broad=smooth((layers.upper.effective-15)/30);
     const cos=Math.cos(model.yaw), sin=Math.sin(model.yaw);
     const up=Math.cos(model.pitch), tilt=Math.sin(model.pitch);
     const [ids,weights,neighbors]=patches[side];
     const n=ids.length, points=[], local=new Float32Array(size);
+    // Only this patch can move in a clearance pass. Feathering an edit
+    // across the sternum would invalidate the other side's clearance.
+    const rest=preview.slice();
+    for (const id of ids) {
+      const p=3*id;
+      rest[p]=base[p]; rest[p+1]=base[p+1]; rest[p+2]=base[p+2];
+    }
     let before, limited=false, checked=false;
     // Mesh density jumps at the upper outer pole. Weight each sample by
     // its area and physical distance, and move only along the normal.
     // Opposite-facing skin on the return arc must stay separate.
     function fairTransition() {
-      const blend=new Float32Array(n);
+      const blend=new Float32Array(n), lateral=new Float32Array(n);
+      // A wide disc needs a continuous return from the outer pole into
+      // the lower arc. The measured base is in cm, the shell in mm.
+      const excess=smooth((model.width-10*baseWidth)/20);
       for (let i=0;i<n;i++) {
         const p=3*ids[i];
         if (fixed.has(p) || sign*base[p]<.002) continue;
         const u=2000*local[p]/model.width, v=2000*local[p+1]/model.height;
         const r=Math.hypot(u,v);
+        lateral[i]=excess*smooth((sign*u-.1)/.54)*smooth((.56-v)/.73);
         blend[i]=smooth((1.72+.32*broad-r)/.53)*smooth(weights[i]/.32)
-          *(.39+.61*smooth((v+.52)/.64))*(1-broad*(1-smooth((v+.15)/.6))*.75);
+          *smooth((sign*u+.89)/.5)*smooth((v+1)/.5)
+          *Math.max(lateral[i]*1.2,(.39+.61*smooth((v+.52)/.64))*(1-broad*(1-smooth((v+.15)/.6))*.75));
       }
-      const radius2=((.045+.008*broad)/scale)**2;
+
       const normal=new Float32Array(size), correction=new Float32Array(n), area=new Float32Array(n);
       const faces=patchFaces.get(patches[side]);
       for (let step=0;step<3;step++) {
@@ -944,6 +954,7 @@ function createGeometryEditor(meta) {
         for (let i=0;i<n;i++) {
           if (!blend[i]) continue;
           const p=3*ids[i],nx=normal[p],ny=normal[p+1],nz=normal[p+2];
+          const radius2=((.045+.008*broad+.015*lateral[i])/scale)**2;
           let mass=0, sum=0;
           for (let j=0;j<n;j++) {
             const q=3*ids[j];
@@ -957,7 +968,7 @@ function createGeometryEditor(meta) {
             // smooth convex profile while reducing abrupt changes of slope.
             const dp=nx*x+ny*y+nz*z,dq=normal[q]*x+normal[q+1]*y+normal[q+2]*z;
             mass+=w;
-            sum+=w*(dp+(dq-dp)*(.4-.08*broad));
+            sum+=w*(dp+(dq-dp)*(.4-.08*broad-.08*lateral[i]));
           }
           correction[i]=mass?blend[i]*.85*sum/mass:0;
         }
@@ -997,7 +1008,15 @@ function createGeometryEditor(meta) {
             return checked && limited;
           }
           const need=z+.004-skin;
-          if (need>0) points.push([x,y,need]);
+          if (need>0) {
+            // On a steep flank the lateral motion also closes the axial
+            // gap. Estimate that contribution over the 5 mm rim stencil
+            // and remeasure the residual instead of pushing out a ridge.
+            const lateral=sign*x*2000/model.width;
+            const slope=lateral>.45 ? Math.max(0,(surfaceZ(front,x-sign*.003,true)-skin)/.005) : 0;
+            const gain=1+.75*lateral*smooth((lateral-.45)/.25)*slope;
+            points.push([x,y,need/Math.min(gain,5)]);
+          }
         }
       }
       for (const {p,known} of Object.values(layers)) {
@@ -1012,13 +1031,14 @@ function createGeometryEditor(meta) {
       }
 
       if (!points.length) {
-        if (checked || pass===8) return limited;
+        if (checked) return limited;
         // Keep a valid fallback. Fairing changes the surface, so use the
-        // same clearance test again before accepting the final mesh.
+        // same clearance test with its own iteration budget, exactly once.
         before=preview.slice();
         checked=true;
+        pass=-1;
         fairTransition();
-        if (limitEdits(preview,base)) limited=true;
+        if (limitEdits(preview,rest)) limited=true;
         continue;
       }
       if (pass===8 || points.some(q=>q[2]>depth)) {
@@ -1051,7 +1071,8 @@ function createGeometryEditor(meta) {
       for (let i=0;i<n;i++) {
         const p=3*ids[i];
         if (fixed.has(p)) continue;
-        const gain=smooth((sign*preview[p]-.002)/.021)*smooth(weights[i]/.08);
+        const axilla=smooth((2000*local[p+1]/model.height-.5)/.4);
+        const gain=smooth((sign*preview[p]-.002)/.021)*smooth(weights[i]/(.08+.12*axilla));
         const amount=gain*lift[i]/scale;
         // Follow the slope of the dome near the rim. A purely axial
         // correction drags the medial skin away from the inner edge.
@@ -1062,13 +1083,13 @@ function createGeometryEditor(meta) {
         preview[p+1]+=(up*rise-tilt)*amount;
         preview[p+2]+=(cos*axial-sin*across)*amount;
       }
-      if (limitEdits(preview,base)) limited=true;
+      if (limitEdits(preview,rest)) limited=true;
     }
   }
 
   // Check the edit against the current GNM shape, including its neck cap.
   // Signed projected area detects folds. Edge ratios catch narrow spikes.
-  function limitEdits(vertices, reference) {
+  function limitEdits(vertices, reference, unfitted) {
     const {indices, vertices: count} = meta;
     const affected = [], moved = new Uint8Array(count);
     function cap(v) {
@@ -1094,10 +1115,17 @@ function createGeometryEditor(meta) {
       const x = ab[1]*ac[2] - ab[2]*ac[1];
       const y = ab[2]*ac[0] - ab[0]*ac[2];
       const z = ab[0]*ac[1] - ab[1]*ac[0];
-      const dot = x * (ab[4]*ac[5] - ab[5]*ac[4]) +
-                  y * (ab[5]*ac[3] - ab[3]*ac[5]) +
-                  z * (ab[3]*ac[4] - ab[4]*ac[3]);
-      return dot < .2 * (x*x + y*y + z*z);
+      const nx = ab[4]*ac[5] - ab[5]*ac[4];
+      const ny = ab[5]*ac[3] - ab[3]*ac[5];
+      const nz = ab[3]*ac[4] - ab[4]*ac[3];
+      if (x*nx+y*ny+z*nz < .2*(x*x+y*y+z*z)) return true;
+      if (!unfitted) return false;
+      // Two acceptable rotations can still turn a face through 90° in
+      // total. Check against the pose before fitting either tape as well.
+      const dx=unfitted[b]-unfitted[a], dy=unfitted[b+1]-unfitted[a+1], dz=unfitted[b+2]-unfitted[a+2];
+      const u=unfitted[c]-unfitted[a], v=unfitted[c+1]-unfitted[a+1], w=unfitted[c+2]-unfitted[a+2];
+      const rx=dy*w-dz*v, ry=dz*u-dx*w, rz=dx*v-dy*u;
+      return rx*nx+ry*ny+rz*nz < .02*(rx*rx+ry*ry+rz*rz);
     }
     cap(reference);
     cap(vertices);
@@ -1193,6 +1221,7 @@ function createGeometryEditor(meta) {
     let limited = reference ? limitEdits(base, reference) : false;
     const paired=values.bust!=null && values.under!=null && values.bust>values.under;
     const fit={left:{},right:{}};
+    const unfitted=paired ? base.slice() : null;
     if (paired) {
       const lower=frontContour(base,under);
       for (const side of ['left','right']) {
@@ -1200,7 +1229,7 @@ function createGeometryEditor(meta) {
         const lo=surfaceZ(lower,x),hi=surfaceZ(frontContour(base,y+.09),x);
         if (Number.isFinite(lo+hi)) fit[side].baseline=(z-lo-(hi-lo)*(y-under)/(y+.09-under))*1000*scale;
       }
-      if (fitThorax(base,values,scale,under)) limited=true;
+      if (fitThorax(base,unfitted,values,scale,under)) limited=true;
     }
     // The horizontal thorax fit preserves crossing IDs. Lock both ends
     // of these edges for the upper fit and implant, including diagonals.
@@ -1222,7 +1251,8 @@ function createGeometryEditor(meta) {
     // If the lower fit reaches its bounds, do not turn the missing trunk
     // circumference into additional breast volume.
     const target=paired ? measured[1]+(values.bust-values.under) : null;
-    if (fitBust(base,support,scale,levels,target,values,fit,fixed)) limited=true;
+    fitBust(base,support,scale,levels,target,values,fit,fixed);
+    if (limitEdits(base,support,unfitted)) limited=true;
     const peak=levels[0];
     measured[0]=circumference(base,peak,scale,guides[0]);
     const anatomy = {};
