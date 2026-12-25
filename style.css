@@ -22,7 +22,7 @@ header,footer,button,.brand,.history,.actions,.panel-title,h2,h3,.segments,.scen
 header,footer {padding:0 24px;gap:24px}
 header {border-bottom:1px solid var(--edge);z-index:5;background:#11151b}
 .brand {font-size:21px;font-weight:440;letter-spacing:-.7px;white-space:nowrap}
-.brand b {font-weight:720;margin:0 5px 0 10px}
+.brand b {font-weight:720;margin-left:10px}
 .logo {width:32px;height:34px;stroke:var(--accent);stroke-width:1.6;stroke-linejoin:round;fill:#60e0cf14}
 .history {border-left:1px solid #323945;padding-left:18px;gap:3px}
 .actions {margin-left:auto;gap:10px}
@@ -179,8 +179,8 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   nav {padding-inline:5px}
   nav button,#reset {gap:4px;padding-inline:6px}
   header {padding:0 10px;gap:4px}
-  .brand {font-size:0}
-  .brand b {font-size:16px;margin:0 3px 0 5px}
+  .brand {font-size:15px;letter-spacing:-.5px}
+  .brand b {margin-left:5px}
   .logo {width:23px}
   .history {padding:0;border:0;gap:0}
   .actions {gap:1px}
@@ -208,6 +208,24 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   .notice {font-size:11px;min-height:28px;padding:4px var(--gutter)}
   #message {top:15%;font-size:12px}
 }
+@media (max-width:430px) {
+  header {padding:0 6px;gap:2px}
+  .brand {font-size:14px}
+  #compare,#export {font-size:0;gap:0;padding:0 6px}
+  #compare i,#export i {display:inline-flex;margin:0}
+}
+@media (max-width:355px) {
+  .logo {display:none}
+  .brand b {margin:0}
+  .brand {font-size:13px}
+  #plans i:last-child {display:none}
+}
+.estimate {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;background:#1b2b31;border:1px solid #2f474b;border-radius:8px;padding:9px 12px;margin-bottom:12px;color:#b1c7ce;font-size:12px}
+.estimate strong {font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
+.estimate span:last-child,.girth-table+.estimate span {margin-left:auto}
+#settings .cup-note {margin-top:-6px;font-size:11px}
+#settings #coverageHint:empty {display:none}
+#selfFold {width:58px}
 .dims {display:flex;justify-content:space-around;border-radius:8px;background:#1d242d;padding:10px 0;color:#99a9ba;font-size:12px;text-align:center}
 .dims b {font-size:13px;font-weight:550;color:#e4f0f1;display:block;margin-top:2px}
 .dims span {flex:1}
@@ -285,15 +303,21 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 #xray[aria-checked=true] {color:var(--accent)}
 #xray[aria-checked=true] i {background:var(--accent)}
 #xray[aria-checked=true] i::after {background:#123133;transform:translateX(12px)}
-@media (max-width:720px) {
-  #effectNote {bottom:42px;font-size:11px}
-  .caption {padding:2px 5px}
+@media (max-width:1120px) {
   .caption:has(#xray:not([hidden])) h1 {display:none}
+}
+@media (max-width:720px) {
+  #effectNote {bottom:42px;font-size:11px;width:max-content;max-width:95%;white-space:normal;text-align:center}
+  .caption {padding:2px 5px;gap:4px}
+  #xray {padding:0 2px;font-size:11px;gap:4px}
+}
+@media (max-width:350px) {
+  #display button {padding-inline:3px}
 }
 
 /* Step navigation stays in reach while the active form scrolls. */
 #workflow,#stepActions {flex-shrink:0}
-.stepper {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:14px 10px;border-bottom:1px solid var(--edge);background:#141a22}
+.stepper {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:14px 10px;border-bottom:1px solid var(--edge);background:#141a22}
 .stepper button {position:relative;flex-direction:column;padding:0 2px;gap:6px;font-size:12px;color:#9ba9ba;border:0}
 .stepper button span {display:grid;place-items:center;width:24px;height:24px;border:1px solid #414d5b;border-radius:50%;font:600 12px/1 system-ui}
 .stepper button:not(:last-child)::after {content:"";position:absolute;height:1px;background:#394553;top:12px;left:calc(50% + 17px);width:calc(100% - 34px)}
@@ -312,17 +336,10 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 .preop-groups svg {width:16px;height:16px}
 .preop-groups button[aria-pressed=true] {color:var(--accent);background:#193333;border-color:#316961}
 #settings section .segments {margin:0 0 12px}
-.planes {display:grid;gap:7px;margin-bottom:12px}
-.planes button {display:grid;grid-template-columns:16px 1fr;justify-items:start;gap:2px 9px;white-space:normal;text-align:left;padding:10px 12px;font-size:13px;border-color:#303b46;background:#1a2029}
-.planes button::before {content:"";grid-column:1;grid-row:1;border-radius:50%;width:12px;height:12px;border:1px solid #667787}
-.planes button[aria-pressed=true] {border-color:#407f78;background:var(--tint)}
-.planes button[aria-pressed=true]::before {background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px var(--tint)}
-.planes small {grid-column:2;line-height:1.6;font-size:12px;font-weight:400;color:#a8b7c8}
 .selection {border-radius:8px;padding:0 12px;background:#1b232d;margin-bottom:10px}
-.selection>div {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;font-size:13px;padding:10px 0}
+.selection>div {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px;font-size:13px;padding:10px 0}
 .selection>div+div {border-top:1px solid #303a45}
 .selection b,.selection small,.girth-table th {color:#a3b2c4;font-weight:400;font-size:12px}
-.selection strong {color:var(--accent);font-weight:500;font-size:12px}
 .selection small {display:block;overflow-wrap:anywhere}
 .change-implant {width:100%;color:var(--accent);background:var(--tint);margin-bottom:10px}
 .girth-table {font-size:13px;width:100%;border-collapse:collapse;text-align:right;margin-bottom:13px;font-variant-numeric:tabular-nums}

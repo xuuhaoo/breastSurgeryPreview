@@ -37,11 +37,11 @@ const settings = $('settings');
 // The labels, numeric fields and 3D guides share one sRGB palette.
 const measureColors=['mint','amber','missing'].map(name=>
   parseInt(getComputedStyle(document.documentElement).getPropertyValue('--measure-'+name).trim().slice(1),16));
-const initial = {values:{body_000:-1, body_001:1.4}, refs:{}, tissue:{}, planes:{}, coverageModes:{}, markers:{}};
+const initial = {values:{body_000:-1, body_001:1.4}, refs:{}, tissue:{}, coverageModes:{}, markers:{}};
 let state = structuredClone(initial);
-const chestSteps={before:'术前调整',implant:'选择假体',surgery:'选择术式',result:'效果呈现'};
+const chestSteps={before:'术前调整',implant:'选择假体',result:'效果呈现'};
 const preopGroups={measure:'测量与组织',shape:'身材调整',coverage:'覆盖厚度',landmarks:'乳头乳晕'};
-let step='before', preop='measure', inspectionSide='left', demo='rest', girths, hasImplants=false;
+let step='before', preop='measure', inspectionSide='left', girths, hasImplants=false;
 let guideMode = 'tape', tapePaths, anatomy, limited;
 let shapeControl, showShapeGuides = true;
 const beforeOnly = () => !comparing && step==='before';
@@ -91,8 +91,8 @@ function refresh() {
   }
 }
 
-// Anchor annotations on a face of the pre-implant mesh. Transferring its
-// barycentric coordinates follows the same surface through a preview edit.
+// Manual landmarks stay on the same material face. Automatic landmarks
+// use each view's crest, then follow that face during mesh refinement.
 function updateLandmarks() {
   const base=hasImplants?reference:current;
   const p=base.geometry.attributes.position.array;
@@ -105,9 +105,9 @@ function updateLandmarks() {
   }
   for (const s of ['left','right']) {
     const region=anatomy[s], sign=region.sign;
-    const mode=state.markers[s]||'none';
+    const mode=state.markers[s]??'both';
     const offset=(k,fallback=0)=>(state.values[s+'_'+k]??fallback)/1000;
-    const cx=region.center[0], cy=region.center[1];
+    const cx=region.center[0];
     // Offsets are physical millimetres even when the mannequin is scaled
     // down. Limit only the displayed marker to the front of this torso.
     const skinX=(requested,y)=>{
@@ -122,7 +122,7 @@ function updateLandmarks() {
       }
       return sign*THREE.MathUtils.clamp(sign*requested,.002,outer-.002);
     };
-    const requested=cx+sign*offset('nippleX',defaultNippleX), y=cy+offset('nippleY');
+    const [requested,y]=region.nipple;
     const x=skinX(requested,y);
     region.nipple=[x,y];
     region.markerLimit=x!==requested ? {nipple:(x-cx)*sign*1000} : null;
@@ -151,12 +151,17 @@ function updateLandmarks() {
         }
       }
       ray.ray.origin.set(mx,my,1);
-      const hit=ray.intersectObject(base.surface,false)[0];
-      if (!hit) continue;
-      const {a,b,c}=hit.face;
-      triangle.setFromAttributeAndIndices(base.geometry.attributes.position,a,b,c);
-      triangle.getBarycoord(hit.point,bary);
+      let hit=ray.intersectObject(base.surface,false)[0];
       for (const v of hasImplants?[reference,current]:[current]) {
+        if (v===current && region.previewNipple) {
+          const [px,py]=region.previewNipple;
+          ray.ray.origin.set(px+mx-x,py+my-y,1);
+          hit=ray.intersectObject(current.surface,false)[0]??hit;
+        }
+        if (!hit) continue;
+        const {a,b,c}=hit.face;
+        triangle.setFromAttributeAndIndices(hit.object.geometry.attributes.position,a,b,c);
+        triangle.getBarycoord(hit.point,bary);
         const mark=v.solid.material.uniforms.marks.value[(s==='left'?0:2)+index];
         mark.w=index ? .0045 : .018;
         v.anchors.set(mark,{a,b,c,weights:bary.clone()});
@@ -176,9 +181,18 @@ function showCoverage() {
   if ($('coverageSummary')) {
     const min=entries[0]?.[1];
     const labels=entries.filter(([,v])=>Math.abs(v-min)<.001).map(([k])=>sites[k]);
-    $('coverageSummary').textContent=entries.length?
+    const summary=entries.length?
       '皮肤与皮下脂肪已记录 '+entries.length+' / 4 处。'+(entries.length===1?'':('已填部位中最薄为'+labels.join('、')+'，'))+min.toFixed(1)+' mm。':
       '皮肤与皮下脂肪合计未知。缺失值请留空。';
+    $('coverageSummary').textContent=summary+'本侧未测部位按 '+region.tissueThickness+' mm 预览。';
+  }
+  if ($('coverageEstimate')) {
+    const fold=state.values[s+'_selfFold'];
+    const manual=state.values[s+'_tissueThickness']!=null;
+    $('coverageEstimate').textContent=Number((region.tissueThickness/10).toFixed(2))+' cm';
+    $('estimateSource').textContent=manual?'手动值':fold==null?'默认值':fold*5<meta.febio.depths[0]?'已用最薄一档':'自测估算';
+    $('coverageHint').textContent=Object.values(region.layers).some(layer=>layer.superficial!=null || layer.gland!=null || layer.retroFat!=null)
+      ? '已有分区记录，已测部位会单独处理。' : '';
   }
   const active=part==='chest' && step==='result';
   $('xray').hidden=part!=='chest' || step==='before' || !hasImplants;
@@ -195,59 +209,26 @@ function showCoverage() {
     if (!profile.hidden) drawProfile(profile,key,model);
   }
   current.solid.material.uniforms.reveal.value=xray;
-  const canContract=region.demo && ['dual','subpectoral'].includes(state.planes[s]);
-  if (active && (!region.demo || (demo==='muscle' && !canContract))) demo='rest';
-  if ($('effects')) {
-    for (const b of $('effects').querySelectorAll('.relief button')) {
-      const key=b.dataset.key;
-      b.disabled=key==='muscle'?!canContract:key==='ripple'&&!region.demo;
-      pressed(b,key===demo);
-    }
-    $('effectText').textContent={
-      rest:'层次与厚度影响轮廓过渡和透视示意。无法推算术后显形概率、触感或活动时的晃动。',
-      ripple:'假设假体边缘有起伏，示意覆盖对可见波纹的影响。无法据此判断边缘是否摸得到。',
-      muscle:'假设胸大肌发力，示意覆盖区域受压后的形态变化。此处为静态对照，无法推算实际位移。'
-    }[demo];
-  }
-  const effect=active && display==='solid' && (demo==='ripple'||demo==='muscle');
-  $('effectNote').hidden=!effect && !xray;
+  const note=$('effectNote');
+  note.hidden=!xray;
   if (xray) {
-    const partial=Object.values(anatomy).some(r=>r.implant && Object.values(r.layers).some(l=>!l.complete));
-    const outside=['left','right'].filter(s=>anatomy[s].implant?.outOfBounds);
-    $('effectNote').textContent=outside.length ?
-      outside.map(s=>s==='left'?'左':'右').join('、')+'侧无法完整容纳，已隐藏该侧透视' :
-      '站立位透视示意 · '+(partial?'部分厚度未知 · ':'')+'胸壁位置为估计';
+    const outside=['left','right'].filter(side=>anatomy[side].implant?.outOfBounds);
+    note.textContent=outside.length ?
+      outside.map(side=>side==='left'?'左':'右').join('、')+'侧空间不足，已隐藏该侧透视' :
+      '站立位透视示意 · 胸壁位置为估计';
   }
-  if (current.effect || effect) {
-    current.pending=true;
-    current.effect=null;
-    dirty=true;
-  }
-  if (!effect) return;
-  const ripple=demo==='ripple';
-  if (!xray || !Object.values(anatomy).some(r=>r.implant?.outOfBounds)) {
-    $('effectNote').textContent=(xray?'站立位透视 · ':'')+(s==='left'?'左':'右')+'侧 · '+(ripple?'假设边缘波纹':'假设胸肌收缩')+' · 仅供示意';
-  }
-  const data=current.shading;
-  for(let i=1;i<data.length;i+=2) data[i]=0;
-  for(const [id,wave,muscle] of region.demo) data[2*id+1]=ripple?wave:muscle;
-  const [x,y]=region.center;
-  // Illustrative relief on the display copy only. Never feed these offsets
-  // to the measurement, picking or OBJ paths.
-  current.effect=(positions,attributes)=>{
-    for(let i=1,k=0;i<attributes.length;i+=2,k+=3) {
-      const weight=attributes[i];
-      if (!weight) continue;
-      if (ripple) {
-        const u=(positions[k]-x)*region.sign, v=positions[k+1]-y;
-        positions[k+2]+=.0026*weight*Math.sin(305*(v+.37*u)+1.9*Math.sin(50*u));
-      } else {
-        positions[k]+=.005*weight*region.sign;
-        positions[k+1]+=.003*weight;
-        positions[k+2]-=.008*weight;
-      }
-    }
-  };
+}
+
+// Mainland FZ/T 73012-2017 lists AA through G. Outside that table the
+// preview continues the 2.5 cm spacing and marks those estimates with *.
+const cups=['AAA','AA','A','B','C','D','E','F','G','H','I','J','K','L','M'];
+const cupNote='<p class="cup-note">中国大陆尺码 · 按围差每 2.5 cm 就近估算。带 * 为表外推算，实际以试穿为准。</p>';
+function cupEstimate(gap) {
+  if (!Number.isFinite(gap) || gap<=0) return '—';
+  const i=Math.round(gap/2.5)-2;
+  if (i<0) return '小于 AAA*';
+  if (i>=cups.length) return '大于 M*';
+  return cups[i]+(i<1 || i>8?'*':'');
 }
 
 function showMeasurements() {
@@ -315,6 +296,10 @@ function showMeasurements() {
   } else if (dimensions) {
     fitNote='请补填上胸围和下胸围，再按截面尺寸调整胸廓。';
   }
+  const {depths}=meta.febio;
+  if (Object.values(anatomy).some(a=>Math.max(a.depth,a.tissueThickness)>depths.at(-1))) {
+    fitNote+='局部厚度超出 FEBio 样本范围，超出部分采用最近一档形变。';
+  }
   const missed=paired && (bust<=under || unmatched.length>0);
   if ($('measured')) {
     $('bust').placeholder=base[0].toFixed(1);
@@ -325,12 +310,17 @@ function showMeasurements() {
     $('measured').classList.toggle('warning',missed);
   }
   if ($('girthChange')) {
+    const beforeGap=+(base[0]-base[1]).toFixed(1);
+    const afterGap=+(preview[0]-preview[1]).toFixed(1);
     for (const [i,row] of Array.from($('girthChange').rows).entries()) {
-      const delta=+(preview[i]-base[i]).toFixed(1);
-      row.cells[1].textContent=base[i].toFixed(1);
-      row.cells[2].textContent=hasImplants?preview[i].toFixed(1):'—';
+      const from=i===2?beforeGap:base[i], to=i===2?afterGap:preview[i];
+      const delta=+(to-from).toFixed(1);
+      row.cells[1].textContent=from.toFixed(1);
+      row.cells[2].textContent=hasImplants?to.toFixed(1):'—';
       row.cells[3].textContent=hasImplants?(delta>0?'+':'')+delta.toFixed(1):'—';
     }
+    $('baseCup').textContent=cupEstimate(beforeGap);
+    $('previewCup').textContent=hasImplants?cupEstimate(afterGap):'—';
   }
   if ($('fitWarning')) {
     $('fitWarning').textContent=fitNote;
@@ -421,6 +411,8 @@ function drawMeasurements() {
   if (!anatomy || part!=='chest' || step!=='before') return setGuides([]);
   if (preop==='coverage') {
     const {sites:locations,thickness,layers}=anatomy[inspectionSide];
+    if (!$('coverageDetails')?.open)
+      return setGuides([{points:[locations.upper],site:'upper',color:measureColors[0],label:'在这里轻轻捏起一折'}]);
     return setGuides(Object.entries(locations).map(([site,point])=>{
       const value=thickness[site];
       const deep=Object.keys(deepLayers).some(k=>layers[site][k]!=null);
@@ -572,7 +564,7 @@ function prepareSurface(mask) {
     mask=refinedMask;
     count+=lookup.size;
     refinement.push({edges,beta,degree,triangles,count,
-      coords:new Float32Array(3*count), attributes:new Float32Array(2*count)});
+      coords:new Float32Array(3*count), attributes:new Float32Array(count)});
     faces=triangles;
   }
   // Soft areas are evaluated in physical space. A fixed number of graph
@@ -591,7 +583,7 @@ function prepareSurface(mask) {
 
 // Estimate a continuous normal field from surface area, instead of giving
 // dense and sparse regions unequal influence. Reject opposing surfaces.
-function softenNormals(geometry, relief) {
+function softenNormals(geometry) {
   const {ids,blend,samples,areas}=refinement.at(-1).filter;
   const triangles=refinement[0].triangles;
   const p=geometry.attributes.position.array, n=geometry.attributes.normal.array;
@@ -617,7 +609,7 @@ function softenNormals(geometry, relief) {
       const w=areas[b/3]*t*t*t*t*Math.min(1,cos*2);
       nx+=w*n[b]; ny+=w*n[b+1]; nz+=w*n[b+2];
     }
-    const influence=blend[j]*(relief?Math.max(0,1-5*relief[2*a/3+1]):1);
+    const influence=blend[j];
     const length=Math.sqrt(nx*nx+ny*ny+nz*nz);
     if (length<1e-10) {
       result[a]=n[a]; result[a+1]=n[a+1]; result[a+2]=n[a+2];
@@ -652,18 +644,17 @@ function contactShade(geometry, target) {
       if (receiver>0 && emitter>0)
         occlusion+=receiver*emitter*(1-d/(radius*radius))**2/((d+.000075)**2);
     }
-    target[2*i/3]=1/(1+.85*occlusion*shadeArea/Math.PI);
+    target[i/3]=1/(1+.85*occlusion*shadeArea/Math.PI);
   }
 }
 
 function buildSurface(view) {
   let p=view.geometry.attributes.position.array, data=view.shading;
-  if (view.changed) contactShade(view.geometry,data);
-  view.changed=false;
+  contactShade(view.geometry,data);
   view.pending=false;
   for (const {edges,degree,beta,coords,attributes} of refinement) {
     // The same interpolation keeps the shading continuous across new edges.
-    for (const [input,output,stride] of [[p,coords,3],[data,attributes,2]]) {
+    for (const [input,output,stride] of [[p,coords,3],[data,attributes,1]]) {
       output.fill(0,0,input.length);
       let k=input.length;
       for (let i=0;i<edges.length;i+=4) {
@@ -685,11 +676,10 @@ function buildSurface(view) {
   const g=view.solid.geometry;
   const {position,shade}=g.attributes;
   position.array.set(p);
-  for(let i=0;i<shade.count;i++) shade.array[i]=data[2*i];
-  if (view.effect) view.effect(position.array,data);
+  shade.array.set(data);
   position.needsUpdate=shade.needsUpdate=true;
   g.computeVertexNormals();
-  softenNormals(g,view.effect?data:null);
+  softenNormals(g);
   g.boundingSphere=view.geometry.boundingSphere;
 }
 
@@ -747,10 +737,9 @@ function updateImplants() {
     // Use the same horizontal sections as the shape and clearance solver.
     // Reserve a shallow curved rear within the nominal projection.
     const g=mesh.geometry, p=g.attributes.position;
-    // Optical contrast is a teaching cue, not the predicted visibility
-    // of an implant. Missing layers do not acquire a numerical thickness.
-    const transmission=({known,muscleWeight})=>
-      (.62-.15*muscleWeight)*(known==null ? 1 : .40+.60/(1+known/20));
+    // Optical contrast is illustrative. Keep the nominal layer separate
+    // from the measured fields in the record.
+    const transmission=({effective})=>.33+.52/(1+effective/24);
     const upper=transmission(layers.upper), lower=transmission(layers.lower);
     const medial=transmission(layers.medial), lateral=transmission(layers.lateral);
     let row;
@@ -828,7 +817,7 @@ function createScene() {
         if (marks[i].w<=0.) continue;
         bool broad=marks[i].w>.01;
         float radius=broad ? .026 : .008;
-        float height=broad ? .0032 : .0022;
+        float height=broad ? .0015 : .0011;
         vec3 d=point-marks[i].xyz;
         float t=max(0.,1.-dot(d,d)/(radius*radius));
         result+=height*t*t*vec4(6.*d/(radius*radius),t);
@@ -965,7 +954,7 @@ function createScene() {
     const group = new THREE.Group();
     group.add(solid,wire,points);
     scene.add(group);
-    return {geometry,group,surface,solid,wire,points,caster,shadowMap,anchors:new Map(),shading:new Float32Array(meta.vertices*2)};
+    return {geometry,group,surface,solid,wire,points,caster,shadowMap,anchors:new Map(),shading:new Float32Array(meta.vertices)};
   }
   current = makeView();
   reference = makeView();
@@ -990,7 +979,7 @@ function setVertices(view, positions) {
   g.computeVertexNormals();
   g.computeBoundingSphere();
   g.computeBoundingBox();
-  view.pending=view.changed=true;
+  view.pending=true;
 }
 
 function resize() {
@@ -1350,8 +1339,8 @@ function historyStep(from, to) {
 function edit(action) {
   remember();
   action();
-  panel();
   refresh();
+  panel();
 }
 
 function buttonRow(parent, items, active, action, style='row') {
@@ -1490,8 +1479,10 @@ function shapeLines([key,name,,,unit='mm']) {
 
 // Explain what the field actually changes. None of the offsets are diagnoses.
 const meanings = {
-  '*_nippleX':'乳头中心到模板参考点的水平偏移。正值朝同侧腋窝，负值朝胸骨。贴肤路径端点同步移动。',
-  '*_nippleY':'乳头中心在直立位的上下偏移。正值朝锁骨，负值朝下皱襞。不会改写实测的贴肤长度。',
+  '*_nippleX':'根据当前弧顶自动定位。手调后使用相对该侧中心的水平偏移，正值朝腋窝。',
+  '*_nippleY':'根据当前弧顶自动定位。手调后使用相对该侧中心的垂直偏移，正值朝锁骨。',
+  '*_support':'向左调软，向右调硬。实时插值 FEBio 站立和植入形变。百分比仅表示调节位置，不能从围度推定组织硬度。',
+  '*_tissueThickness':'默认 20 mm（2 cm）。覆盖越厚，上缘越柔和。可在“覆盖厚度”里用自测值估算。',
   '*_areolaX':'乳晕中心相对乳头中心的水平偏移。零表示水平对齐。',
   '*_areolaY':'乳晕中心相对乳头中心的上下偏移。零表示竖直对齐。',
   scale:'整体等比缩放，包括四肢和躯干。百分比相对于基础网格，无法换算成身高或体重。',
@@ -1534,10 +1525,9 @@ const meanings = {
   'skel_*_toe_base':'增加踝至趾根的模型骨段长度，不能换算成鞋码。'
 };
 
-function slider(parent, control) {
+function slider(parent, control, fields=keys(control[0])) {
   const [key,label,min,max,unit='mm',step=1,fallback=0]=control;
-  const fields = keys(key);
-  const values = fields.map(k => state.values[k] ?? (k.endsWith('_spread') ? 50 : fallback));
+  const values = fields.map(k => state.values[k] ?? (typeof fallback==='function'?fallback(k):fallback));
   const row = document.createElement('div');
   row.innerHTML = '<div class="label"><span></span><div class="value"><input type="number">'+unit+'</div></div><input type="range">';
   row.querySelector('span').textContent = label;
@@ -1689,52 +1679,38 @@ function implantControls() {
 
 const sites={upper:'上极',medial:'内侧',lateral:'外侧',lower:'下极'};
 const deepLayers={gland:'腺体',retroFat:'腺后脂肪',fascia:'筋膜',muscle:'胸大肌'};
-const planeNames={none:'未设定',dual:'双平面',subpectoral:'胸大肌后',subfascial:'筋膜后'};
 const markerModes={none:'全部隐藏',nipple:'仅乳头',areola:'仅乳晕',both:'同时显示'};
+const supportControl=['*_support','组织支撑',0,100,'%',1,50];
+const thicknessControl=['*_tissueThickness','预览覆盖厚度',8,100,'mm',.5,k=>anatomy[k.split('_')[0]].tissueThickness];
 const markerControls=[
-  ['*_nippleX','乳头向外',-30,50,'mm',1,defaultNippleX],['*_nippleY','乳头向上',-30,30],
+  ['*_nippleX','乳头向外',-30,50,'mm',1,k=>Math.round(anatomy[k.split('_')[0]].auto[0])],
+  ['*_nippleY','乳头向上',-30,30,'mm',1,k=>Math.round(anatomy[k.split('_')[0]].auto[1])],
   ['*_areolaX','乳晕中心向外',-10,10],['*_areolaY','乳晕中心向上',-10,10]
 ];
 
 function landmarkControls() {
   const el=section('乳头与乳晕标记');
-  const modes=sides().map(s=>state.markers[s]||'none');
+  const modes=sides().map(s=>state.markers[s]??'both');
   buttonRow(el,markerModes,modes[0]===modes.at(-1)?modes[0]:'',value=>edit(()=>{
     for(const s of sides()) state.markers[s]=value;
     if (value!=='none' && display!=='solid') document.querySelector('[data-display=solid]').click();
   }));
-  el.insertAdjacentHTML('beforeend','<p>小圆点表示乳头中心，浅色圆面表示乳晕范围。隐藏标记会保留胸前的柔和弧顶。左右按模型自身方向区分。</p>');
+  el.insertAdjacentHTML('beforeend','<p>乳头和乳晕默认跟随两侧弧顶。隐藏标记会保留弧度。左右按模型自身方向区分。</p>');
   const pos=section('术前位置微调');
+  const reset=document.createElement('button');
+  reset.textContent='恢复自动定位';
+  reset.onclick=()=>edit(()=>{
+    for (const s of sides()) for (const [k] of markerControls) delete state.values[k.replace('*',s)];
+  });
+  pos.querySelector('h3').append(reset);
   pos.insertAdjacentHTML('beforeend','<p class="warning" id="landmarkNote"></p>');
   pos.insertAdjacentHTML('beforeend','<p class="legend">先定位乳头，乳晕会随之移动。需要偏心时再单独调乳晕。负值分别向内、向下。</p>');
   markerControls.forEach(row=>slider(pos,row));
-  pos.insertAdjacentHTML('beforeend','<p>调整乳头位置时，局部弧顶和贴肤路径会跟随移动。对比视图中，标记跟随同一处网格。位置为估计值。</p>');
-}
-
-function planeControls() {
-  const el=section('植入层次');
-  const selected=sides().map(s=>state.planes[s]||'none');
-  const mode=selected[0]===selected.at(-1)?selected[0]:'';
-  const desc={
-    none:'暂不加入肌肉覆盖假设。',
-    dual:'上部有胸大肌覆盖，下部更多由腺体与软组织覆盖。',
-    subpectoral:'假体位于胸大肌深面。这里演示肌肉覆盖较广的情况，外下缘仍可能缺少肌肉覆盖。',
-    subfascial:'假体位于胸大肌筋膜深面、肌肉浅面。不演示直接肌压，实际仍可能出现动态位移。'
-  };
-  buttonRow(el,planeNames,mode,key=>edit(()=>{
-    for(const s of sides()) state.planes[s]=key;
-  }),'planes');
-  for(const button of el.querySelectorAll('.planes button')) {
-    const detail=document.createElement('small');
-    detail.textContent=desc[button.dataset.key];
-    button.setAttribute('aria-label',button.textContent);
-    button.append(detail);
-  }
-  el.insertAdjacentHTML('beforeend','<p>这里只比较植入层次。实际覆盖范围因个体解剖和术式细节而异。</p>');
+  pos.insertAdjacentHTML('beforeend','<p>自动定位会随围度、组织支撑和植入后的弧顶变化。手调乳头后，指定方向保留偏移，植入示意会跟随这处皮肤。恢复自动定位会同时清除乳晕偏移。</p>');
 }
 
 function planSummary() {
-  const el=section(step==='result'?'左右方案':'已选假体');
+  const el=section('左右方案');
   const info=document.createElement('div');
   info.className='selection';
   for(const s of ['left','right']) {
@@ -1742,7 +1718,7 @@ function planSummary() {
     const group=code && meta.catalog.find(g=>g.sizes.some(r=>r[0]===code));
     const row=group && group.sizes.find(r=>r[0]===code);
     const line=document.createElement('div');
-    const name=document.createElement('b'), spec=document.createElement('span'), plane=document.createElement('strong');
+    const name=document.createElement('b'), spec=document.createElement('span');
     name.textContent=s==='left'?'左侧':'右侧';
     spec.textContent=row?group.brand+' · '+row[1]+' cc':'未选假体';
     if (row) {
@@ -1752,16 +1728,13 @@ function planSummary() {
       dims.textContent='宽 '+row[2]+' · 高 '+row[3]+' · 凸 '+row[4]+' mm';
       spec.append(model,dims);
     }
-    plane.textContent=row?planeNames[state.planes[s]||'none']:'—';
-    line.append(name,spec,plane);
+    line.append(name,spec);
     info.append(line);
   }
   el.append(info);
   if (!state.refs.left && !state.refs.right) {
     el.insertAdjacentHTML('beforeend','<p class="warning">未选假体，当前显示术前体型。</p><button class="change-implant">前往选择假体</button>');
     el.querySelector('.change-implant').onclick=()=>goToStep('implant');
-  } else if (step==='result' && ['left','right'].some(s=>state.refs[s]&&(!state.planes[s]||state.planes[s]==='none'))) {
-    el.insertAdjacentHTML('beforeend','<p>未设定植入层次的一侧按无肌肉覆盖假设展示，可返回上一步修改。</p>');
   }
   el.insertAdjacentHTML('beforeend','<p id="implantLimit" class="warning"></p>');
 }
@@ -1770,7 +1743,9 @@ function resultControls() {
   const el=section('围度对比');
   el.querySelector('h3').insertAdjacentHTML('beforeend','<span class="region">模型截面 · cm</span>');
   el.insertAdjacentHTML('beforeend','<table class="girth-table"><thead><tr><th>项目</th><th>术前</th><th>植入示意</th><th>变化</th></tr></thead>'+
-    '<tbody id="girthChange"><tr><th>上胸围</th><td></td><td></td><td></td></tr><tr><th>下胸围</th><td></td><td></td><td></td></tr></tbody></table>'+
+    '<tbody id="girthChange"><tr><th>上胸围</th><td></td><td></td><td></td></tr><tr><th>下胸围</th><td></td><td></td><td></td></tr>'+
+    '<tr><th>围差</th><td></td><td></td><td></td></tr></tbody></table>'+
+    '<div class="estimate" aria-live="polite">预估罩杯<span>术前 <strong id="baseCup"></strong></span><span>植入后 <strong id="previewCup"></strong></span></div>'+cupNote+
     '<p id="fitWarning" class="warning"></p>');
   if (!state.refs.left && !state.refs.right) return;
   buttonRow(el,{single:'单幅预览',compare:'术前对比'},comparing?'compare':'single',key=>{
@@ -1780,27 +1755,56 @@ function resultControls() {
   effects.id='effects';
   buttonRow(effects,{left:'左侧',right:'右侧'},inspectionSide,key=>{
     inspectionSide=key;
-    demo='rest';
     panel();
   },'segments');
-  buttonRow(effects,{rest:'静态',ripple:'边缘波纹',muscle:'胸肌收缩'},demo,key=>{
-    demo=key;
-    if (display!=='solid') document.querySelector('[data-display=solid]').click();
-    showCoverage();
-    if (!focused) frame(true);
-  },'row relief');
-  effects.insertAdjacentHTML('beforeend','<p id="effectText"></p>');
-  if (!state.refs[inspectionSide]) effects.insertAdjacentHTML('beforeend','<p class="warning">该侧未选假体，无法演示波纹或收缩。</p>');
-  else if (!['dual','subpectoral'].includes(state.planes[inspectionSide]))
-    effects.insertAdjacentHTML('beforeend','<p>胸肌收缩示意仅适用于设有肌肉覆盖的双平面、胸大肌后。</p>');
+  slider(effects,thicknessControl,[inspectionSide+'_tissueThickness']);
+  slider(effects,supportControl,[inspectionSide+'_support']);
+  if (!state.refs[inspectionSide]) effects.insertAdjacentHTML('beforeend','<p class="warning">该侧未选假体，仅调整术前模型。</p>');
 }
 
 function coverageControls() {
   const s=inspectionSide, label=s==='left'?'左侧':'右侧';
+  const simple=section(label+'覆盖厚度');
+  simple.insertAdjacentHTML('beforeend',
+    '<div class="estimate"><span>用于预览</span><strong id="coverageEstimate"></strong><span id="estimateSource"></span></div>'+
+    '<p class="method">在图中标记处轻轻捏起一小折皮肤，用皮褶尺量两层合在一起的厚度，直接填读数。请勿用力挤压，不方便测量就留空。</p>'+
+    '<label class="label">捏起的双层厚度<span class="value"><input id="selfFold" type="number" inputmode="decimal" placeholder="如 4" aria-label="捏起的双层厚度">cm</span></label>'+
+    '<p>预览按双层读数的一半粗估。例如 4 cm 对应 2 cm。按压和位置会影响结果，无法据此测出深层组织厚度。</p>'+
+    '<p class="warning" id="coverageHint"></p>');
+  const key=s+'_selfFold', input=$('selfFold');
+  const [min,max]=measurementLimits.get(key);
+  Object.assign(input,{min,max,step:.1,value:state.values[key]??''});
+  input.onchange=()=>{
+    if (!input.checkValidity()) {
+      input.value=state.values[key]??'';
+      notify('请输入 '+min+' 至 '+max+' cm，保留一位小数');
+      return;
+    }
+    remember();
+    if (input.value==='') delete state.values[key];
+    else state.values[key]=Number(input.value);
+    delete state.values[s+'_tissueThickness'];
+    refresh();
+  };
+  input.onkeydown=e=>{if(e.key==='Enter') input.blur();};
+  const reset=document.createElement('button');
+  reset.textContent='恢复默认 2 cm';
+  reset.onclick=()=>edit(()=>{
+    delete state.values[key];
+    delete state.values[s+'_tissueThickness'];
+  });
+  simple.querySelector('h3').append(reset);
+  const details=document.createElement('details');
+  details.id='coverageDetails';
+  details.innerHTML='<summary>已有超声报告？可选填分区数据</summary>';
+  settings.append(details);
   const record=section('术前超声 · '+label);
   record.querySelector('h3').insertAdjacentHTML('beforeend','<span class="region">单位 mm</span>');
   const mode=state.coverageModes[s]||'split';
-  buttonRow(record,{split:'皮肤和脂肪分填',total:'直接填两层合计'},mode,key=>edit(()=>state.coverageModes[s]=key));
+  buttonRow(record,{split:'皮肤和脂肪分填',total:'直接填两层合计'},mode,key=>{
+    edit(()=>state.coverageModes[s]=key);
+    $('coverageDetails').open=true;
+  });
   const columns=mode==='split'?{skin:'皮肤',fat:'皮下脂肪',sum:'浅层合计'}:{total:'皮肤＋皮下脂肪'};
   const deep=section('深层覆盖 · '+label);
   deep.querySelector('h3').insertAdjacentHTML('beforeend','<span class="region">单位 mm</span>');
@@ -1845,8 +1849,10 @@ function coverageControls() {
     }
   }
   record.insertAdjacentHTML('beforeend','<p class="legend" id="coverageSummary"></p><p>同侧、同点录入超声报告中的单层厚度。浅层合计只含皮肤和皮下脂肪，分填时需两项齐全。切换方式会保留另一组记录。</p>');
-  deep.insertAdjacentHTML('beforeend','<p>腺体指乳腺实质层。腺后脂肪位于乳腺与胸肌之间，筋膜指胸大肌表面的筋膜。只填报告中能独立区分且互不重叠的层。未测留空，明确缺如才填 0。</p><p>植入层次决定哪些区域示意肌肉覆盖。透视深浅只帮助讲解，不能判断术后显形、触感或波动感。</p>');
+  deep.insertAdjacentHTML('beforeend','<p>腺体指乳腺实质层。腺后脂肪位于乳腺与胸肌之间，筋膜指胸大肌表面的筋膜。只填报告中能独立区分且互不重叠的层。未测留空，明确缺如才填 0。</p><p>筋膜和胸大肌厚度仅随方案记录。</p>');
   deep.append(pinch);
+  details.append(record,deep);
+  details.ontoggle=drawMeasurements;
 }
 
 
@@ -1855,6 +1861,9 @@ const measurementLimits = new Map([['bust',[35,180]], ['under',[35,180]],
   ['chestWidth',[1,90]], ['chestDepth',[1,90]]]);
 for (const s of ['left','right']) {
   measurementLimits.set(s+'_spread',[0,100]);
+  measurementLimits.set(s+'_selfFold',[.1,20]);
+  for (const [key,,min,max] of [supportControl,thicknessControl,...markerControls])
+    measurementLimits.set(key.replace('*',s),[min,max]);
   measurementLimits.set(s+'_baseWidth',[1,35]);
   measurementLimits.set(s+'_snN',[.1,100]);
   measurementLimits.set(s+'_nImf',[.1,100]);
@@ -1862,7 +1871,6 @@ for (const s of ['left','right']) {
     for(const field of ['skin','fat','total','pinch']) measurementLimits.set(s+'_'+site+'_'+field,[.1,200]);
     for(const field of Object.keys(deepLayers)) measurementLimits.set(s+'_'+site+'_'+field,[0,200]);
   }
-  for(const [key,,min,max] of markerControls) measurementLimits.set(key.replace('*',s),[min,max]);
 }
 function patientControls() {
   const el = section('术前测量');
@@ -1892,6 +1900,7 @@ function patientControls() {
   } else {
     sub.innerHTML='<div class="tape"><label class="mint">上胸围<input id="bust" type="number"></label>'+
       '<label class="amber">下胸围<input id="under" type="number"></label></div>'+
+      '<div id="preopCup" aria-live="polite" hidden><div class="estimate">术前预估罩杯<strong></strong><span></span></div>'+cupNote+'</div>'+
       '<details><summary>下胸围截面尺寸（选填）</summary><div class="tape">'+
       '<label>胸廓宽度<input id="chestWidth" type="number"></label>'+
       '<label>前后厚度<input id="chestDepth" type="number"></label></div>'+
@@ -1908,6 +1917,7 @@ function patientControls() {
     input.onchange=()=>{
       if (!input.checkValidity()) {
         input.value=state.values[id]??'';
+        input.oninput?.();
         notify('输入范围 '+input.min+' 至 '+input.max+' cm，保留一位小数');
         return;
       }
@@ -1918,8 +1928,19 @@ function patientControls() {
     };
     input.onkeydown=e=>{if(e.key==='Enter') input.blur();};
   }
-  const tissue = section('组织类型');
+  if ($('preopCup')) {
+    const output=$('preopCup'), upper=$('bust'), lower=$('under');
+    upper.oninput=lower.oninput=()=>{
+      const gap=upper.valueAsNumber-lower.valueAsNumber;
+      output.hidden=!(gap>0 && upper.validity.valid && lower.validity.valid);
+      output.querySelector('strong').textContent=cupEstimate(gap);
+      output.querySelector('span').textContent=output.hidden?'':'围差 '+gap.toFixed(1)+' cm';
+    };
+    upper.oninput();
+  }
+  const tissue = section('组织与支撑');
   buttonRow(tissue,{both:'双侧联动',left:'左侧',right:'右侧'},side,value=>{side=value;panel();},'segments');
+  slider(tissue,supportControl);
   const options = {'unknown':'未确定','glandular':'腺体为主','mixed':'混合型','fatty':'脂肪为主'};
   const selected=sides().map(s=>state.tissue[s]||'unknown');
   buttonRow(tissue,options,selected[0]===selected.at(-1)?selected[0]:'',key=>edit(()=>{
@@ -1930,13 +1951,12 @@ function patientControls() {
     }
   }));
   tissue.insertAdjacentHTML('beforeend','<p>请依据医生已有评估记录。乳房含腺体、结缔组织和脂肪，外观和围度无法判定成分。未评估请选“未确定”。</p>');
-  slider(tissue,['*_spread','形变分散程度',0,100,'%']);
+  slider(tissue,['*_spread','形变分散程度',0,100,'%',1,50]);
   tissue.insertAdjacentHTML('beforeend','<p>类型只设置演示初值，未经临床标定。</p>');
 }
 
 function goToStep(key) {
   step=key;
-  demo='rest';
   settings.scrollTop=0;
   const result=key==='result';
   if (result && !state.refs[inspectionSide]) inspectionSide=state.refs.right?'right':'left';
@@ -2005,8 +2025,7 @@ function panel() {
     if (step==='implant') implantControls();
     else {
       planSummary();
-      if (step==='surgery') planeControls();
-      else resultControls();
+      resultControls();
     }
     const summary=settings.querySelector('section');
     (summary.querySelector('.dims, .selection') || summary.lastElementChild)
@@ -2042,13 +2061,14 @@ function panel() {
   }
   $('clear').onclick = () => edit(()=>{
     if (chest) {
-      if (step==='implant' || step==='surgery') {
-        const group=step==='implant'?state.refs:state.planes;
-        for (const s of sides()) delete group[s];
+      if (step==='implant') {
+        for (const s of sides()) delete state.refs[s];
         return;
       }
       if (preop==='coverage') {
         delete state.coverageModes[inspectionSide];
+        delete state.values[inspectionSide+'_selfFold'];
+        delete state.values[inspectionSide+'_tissueThickness'];
         for(const site of Object.keys(sites)) for (const f of ['skin','fat','total','pinch',...Object.keys(deepLayers)])
           delete state.values[inspectionSide+'_'+site+'_'+f];
         return;
@@ -2067,7 +2087,7 @@ function panel() {
         delete state.values.chestDepth;
         for (const s of ['left','right']) {
           delete state.tissue[s];
-          for (const k of ['baseWidth','snN','nImf','spread']) delete state.values[s+'_'+k];
+          for (const k of ['baseWidth','snN','nImf','spread','support']) delete state.values[s+'_'+k];
         }
         return;
       }
@@ -2135,7 +2155,7 @@ function connectControls() {
     $('menu').hidden = !e.target.closest('#plans') || !$('menu').hidden;
     $('plans').setAttribute('aria-expanded',String(!$('menu').hidden));
   });
-  $('save').onclick = ()=>download(new Blob([JSON.stringify({version:'body-v4',state}, null, 2)],{type:'application/json'}),'形体方案.json');
+  $('save').onclick = ()=>download(new Blob([JSON.stringify({version:'body-v4',state}, null, 2)],{type:'application/json'}),'BreastEnhanceStudio-方案.json');
   $('load').onclick = ()=>$('file').click();
   $('file').onchange = async e=>{
     try {
@@ -2169,14 +2189,14 @@ function connectControls() {
         if (!['left','right'].includes(key) || (code!=='' &&
             !meta.catalog.some(g=>g.sizes.some(r=>r[0]===code)))) throw Error();
       }
-      for (const [field,allowed] of [['planes',Object.keys(planeNames)],['coverageModes',['split','total']],
+      for (const [field,allowed] of [['coverageModes',['split','total']],
           ['markers',Object.keys(markerModes)],['tissue',['unknown','mixed','glandular','fatty']]]) {
         const obj=next[field]??{};
         if (typeof obj!=='object'||Array.isArray(obj)||Object.entries(obj).some(([k,v])=>
           !['left','right'].includes(k)||!allowed.includes(v))) throw Error();
       }
       const plan={values:next.values,refs:next.refs,tissue:next.tissue,
-        planes:next.planes??{},coverageModes:next.coverageModes??{},markers:next.markers??{}};
+        coverageModes:next.coverageModes??{},markers:next.markers??{}};
       evaluate(plan);
       remember();
       state=plan;
@@ -2186,6 +2206,7 @@ function connectControls() {
       if (part!=='chest') document.querySelector('#parts [data-part=chest]').click();
       goToStep(hasImplants?'result':'before');
       const omitted=[];
+      if (Object.keys(next.planes??{}).length) omitted.push('旧版术式设置');
       if (next.strokes?.length) omitted.push('旧版笔刷记录');
       if (skipped) omitted.push('完整版专用参数');
       notify(omitted.length?'已载入方案，已跳过'+omitted.join('和'):'已载入术前基础和预览方案');
@@ -2195,12 +2216,12 @@ function connectControls() {
   $('export').onclick = ()=>{
     const view = beforeOnly() && hasImplants ? reference : current;
     const positions = view.geometry.attributes.position.array;
-    const rows = ['# Body Studio · metres'];
+    const rows = ['# BreastEnhanceStudio · metres'];
     for (let i=0;i<positions.length;i+=3)
       rows.push('v '+positions[i]+' '+positions[i+1]+' '+positions[i+2]);
     for (let i=0;i<meta.indices.length;i+=3)
       rows.push('f '+(meta.indices[i]+1)+' '+(meta.indices[i+1]+1)+' '+(meta.indices[i+2]+1));
-    download(new Blob([rows.join('\n')+'\n'],{type:'model/obj'}),'Body-'+(beforeOnly()?'base':'preview')+'.obj');
+    download(new Blob([rows.join('\n')+'\n'],{type:'model/obj'}),'BreastEnhanceStudio-'+(beforeOnly()?'base':'preview')+'.obj');
   };
   $('compare').onclick = ()=>{
     comparing=!comparing;
@@ -2219,7 +2240,6 @@ function connectControls() {
   };
   document.querySelectorAll('[data-display]').forEach(b=>b.onclick=()=>{
     display=b.dataset.display;
-    if (display!=='solid') demo='rest';
     showCoverage();
     document.querySelectorAll('[data-display]').forEach(t=>pressed(t,t===b));
     dirty=true;
@@ -2278,9 +2298,13 @@ function connectControls() {
 async function start() {
   if (typeof DecompressionStream==='undefined')
     throw Error('请用支持 gzip 解压的新版 Chrome、Edge 或 Safari 打开');
-  const bytes = Uint8Array.from(atob(bodyArchive),c=>c.charCodeAt(0));
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  meta = await new Response(stream).json();
+  const [body,fields]=await Promise.all([bodyArchive,febioArchive].map(archive=>{
+    const bytes = Uint8Array.from(atob(archive),c=>c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream).json();
+  }));
+  meta=body;
+  meta.febio=fields;
   meta.catalog = implantCatalog;
   evaluate = createGeometryEditor(meta);
   const list=document.createElement('datalist');

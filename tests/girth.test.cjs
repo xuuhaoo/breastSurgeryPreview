@@ -9,7 +9,8 @@ const {gunzipSync} = require('node:zlib');
 const load = (file, key) => runInNewContext(readFileSync(join(__dirname, '..', file), 'utf8')+'\n'+key);
 const meta = JSON.parse(gunzipSync(Buffer.from(load('assets/body.js', 'bodyArchive'), 'base64')));
 meta.catalog = load('assets/catalog.js', 'implantCatalog');
-const {createGeometryEditor,implantSection} = load('geometry.js', '({createGeometryEditor,implantSection})');
+meta.febio = JSON.parse(gunzipSync(Buffer.from(load('assets/febio.js', 'febioArchive'), 'base64')));
+const {createGeometryEditor,implantSection,implantProfile} = load('geometry.js', '({createGeometryEditor,implantSection,implantProfile})');
 const evaluate = createGeometryEditor(meta);
 const curve = {body_000:-1, body_001:1.4};
 
@@ -119,8 +120,7 @@ test('乳头参考位置有柔和弧顶，下极比等距的上极更饱满', ()
   for (const [bust,under] of [[100,80],[120,90]]) {
     const {buffer,anatomy}=evaluate({values:{...curve,bust,under}});
     const v=new Float32Array(buffer);
-    for (const {sign,center:[cx,y]} of Object.values(anatomy)) {
-      const x=cx+sign*.015;
+    for (const {nipple:[x,y]} of Object.values(anatomy)) {
       const tip=frontAt(v,x,y);
       for (const dy of [-.02,.02]) {
         const rise=tip-frontAt(v,x,y+dy);
@@ -135,7 +135,7 @@ test('同底盘提高凸度时支撑面不后退，透视前缘和预览体表�
   const values={...curve,bust:100,under:80};
   let anchor, lastTip=0, lastSurface=0;
   for (const [left,depth] of [['ERSM-245Q',28],['ERSD-300Q',39],['ERSF-355Q',47],['ERSC-440Q',57]]) {
-    const {buffer,anatomy,measurements}=evaluate({values,refs:{left},planes:{left:'dual'}});
+    const {buffer,anatomy,measurements}=evaluate({values,refs:{left}});
     const {implant:m,center:[cx,cy],under}=anatomy.left;
     assert.ok(!m.outOfBounds);
     assert.deepEqual([m.width,m.height,m.projection],[115,115,depth]);
@@ -186,7 +186,7 @@ test('同为 300 cc 的底宽、高度、凸度分别取自型号，圆形和水
 
 test('已知覆盖厚度无法容纳时只隐藏该侧透视，另一侧不受影响', () => {
   const settings={values:{...curve,bust:100,under:80,left_upper_total:200,left_medial_total:200},
-    planes:{left:'dual'},coverageModes:{left:'total'}};
+    coverageModes:{left:'total'}};
   const a=evaluate({...settings,refs:{right:'ERSD-300Q'}});
   const b=evaluate({...settings,refs:{left:'ERSC-440Q',right:'ERSD-300Q'}});
   assert.equal(b.anatomy.left.implant.outOfBounds,true);
@@ -195,5 +195,189 @@ test('已知覆盖厚度无法容纳时只隐藏该侧透视，另一侧不受�
   const v=new Float32Array(a.buffer), w=new Float32Array(b.buffer);
   for (const id of meta.patches.right[0]) {
     for (let k=0;k<3;k++) assert.equal(v[3*id+k],w[3*id+k]);
+  }
+});
+
+test('完整目录的每个型号都使用匹配的离线接触解，重力向下且受支撑影响', () => {
+  const {version,n,depths,moduli,lookup,profiles,fields,metrics}=meta.febio;
+  assert.match(version,/^4\.13\./);
+  assert.deepEqual(depths,[8,20,48,74,100]);
+  assert.deepEqual(moduli,[6,11,18]);
+  assert.equal(profiles[0],null);
+  const codes=new Set();
+  for (const group of meta.catalog) for (const row of group.sizes) {
+    codes.add(row[0]);
+    assert.deepEqual(profiles[lookup[row[0]]],{...implantProfile(group,row)});
+  }
+  assert.equal(codes.size,508);
+  assert.deepEqual(new Set(Object.keys(lookup)),codes);
+  const block=depths.length*moduli.length, center=3*n*(n+1);
+  assert.equal(fields.length,profiles.length*block);
+  assert.equal(fields.length,metrics.cases);
+  assert.ok(metrics.minJ>0 && metrics.maxVolumeChange<.06 && metrics.maxMeanGap<=2);
+  for (const [i,row] of fields.entries()) {
+    assert.equal(row.length,3*(n+1)*(2*n+1));
+    assert.ok(row.every(Number.isInteger));
+    if (i<block) {
+      assert.ok(row[center+1]<0);
+      if (i%moduli.length) assert.ok(row[center+1]>fields[i-1][center+1]);
+    } else assert.ok(row[center+2]>0);
+  }
+});
+
+test('自动定位随围度、支撑和植入后的弧顶变化，输入零偏移仍保留', () => {
+  const values={...curve,bust:85,under:80};
+  const small=evaluate({values});
+  const normal=evaluate({values:{...values,bust:100}});
+  const soft=evaluate({values:{...values,bust:100,left_support:0}});
+  const firm=evaluate({values:{...values,bust:100,left_support:100}});
+  assert.deepEqual(soft.measurements[0],firm.measurements[0]);
+  assert.ok(soft.anatomy.left.nipple[1]<firm.anatomy.left.nipple[1]-.004);
+  for (const s of ['left','right']) {
+    const [x,y]=small.anatomy[s].nipple, [u,v]=normal.anatomy[s].nipple;
+    assert.ok(Math.abs(x-u)>.005 && Math.abs(y-v)>.005);
+  }
+  const refs={left:'ERSD-300Q',right:'334-1203'};
+  const result=evaluate({values,refs}), skin=new Float32Array(result.buffer);
+  let tape=0;
+  for (const side of Object.values(result.anatomy)) {
+    const [x,y]=side.previewNipple;
+    assert.ok(y>side.nipple[1]+.003);
+    tape+=y/2;
+    const tip=frontAt(skin,x,y);
+    for (const dy of [-.02,.02]) assert.ok(tip>frontAt(skin,x,y+dy));
+  }
+  assert.ok(Math.abs(section(result.buffer,tape).perimeter-result.measurements[1][0])<.055);
+  const manual=evaluate({values:{...values,left_nippleX:0,left_nippleY:0},refs}).anatomy.left;
+  assert.deepEqual(manual.nipple,manual.center);
+  assert.equal(manual.previewNipple,undefined);
+});
+
+test('自测仅提供单侧预览初值，默认 20 mm，分区记录和手调值独立', () => {
+  const values={...curve,bust:100,under:80}, refs={left:'ERSD-300Q'};
+  const original=evaluate({values,refs});
+  assert.equal(original.anatomy.left.tissueThickness,20);
+  const fold=evaluate({values:{...values,left_selfFold:4},refs});
+  assert.ok(Buffer.from(fold.buffer).equals(Buffer.from(original.buffer)));
+  const estimate=evaluate({values:{...values,left_selfFold:3},refs}).anatomy;
+  assert.equal(estimate.left.tissueThickness,15);
+  assert.equal(estimate.right.tissueThickness,20);
+  assert.ok(Object.values(estimate.left.layers).every(l=>l.known==null && l.effective===15));
+  assert.equal(evaluate({values:{...values,left_selfFold:1}}).anatomy.left.tissueThickness,8);
+  const manual=evaluate({values:{...values,left_selfFold:3,left_tissueThickness:27,
+    left_upper_total:9,left_upper_gland:3,left_upper_retroFat:0,left_upper_muscle:7},
+    refs,coverageModes:{left:'total'}}).anatomy.left;
+  assert.equal(manual.layers.upper.effective,12);
+  assert.equal(manual.layers.lower.effective,27);
+});
+
+test('小围差不再出现第二个上胸隆起，覆盖较厚时形状差异减弱', () => {
+  const values={...curve,bust:85,under:80};
+  const {buffer,anatomy}=evaluate({values});
+  const v=new Float32Array(buffer), [a,b]=meta.torsoEdges;
+  let last=Infinity;
+  for (let h=.075;h<=.17;h+=.005) {
+    const y=anatomy.left.under+h;
+    let maxZ=-Infinity;
+    for (let j=0;j<a.length;j++) {
+      const p=3*a[j],q=3*b[j];
+      if ((v[p+1]>=y)===(v[q+1]>=y)) continue;
+      const f=(y-v[p+1])/(v[q+1]-v[p+1]);
+      maxZ=Math.max(maxZ,v[p+2]+f*(v[q+2]-v[p+2]));
+    }
+    assert.ok(Number.isFinite(maxZ) && maxZ<=last+.0002);
+    last=maxZ;
+  }
+  for (const bust of [85,100]) {
+    const differences=[];
+    for (const left_tissueThickness of [8,20,48]) {
+      const upper=[];
+      for (const left of ['ERSD-300Q','334-1203','ERSC-440Q']) {
+        const obj=evaluate({values:{...values,bust,left_tissueThickness},refs:{left}});
+        const {center:[cx,cy],implant}=obj.anatomy.left;
+        assert.ok(!implant.outOfBounds);
+        upper.push(frontAt(new Float32Array(obj.buffer),cx+.014,cy+.055));
+      }
+      assert.ok(upper[2]>upper[0] && upper[0]>upper[1]);
+      differences.push(upper[0]-upper[1]);
+    }
+    assert.ok(differences[2]<.85*Math.min(differences[0],differences[1]));
+  }
+});
+
+// Trace both silhouettes of the original triangles, independently of
+// lighting, normal smoothing and the denser display mesh. The eye and
+// target match the desktop chest camera. Distances below are in mm.
+test('外上缘折角回归，水平每 1° 扫一圈，俯仰从 −90° 至 90° 每 15° 一档', () => {
+  const weights=new Float32Array(meta.vertices);
+  for (const [ids,w] of Object.values(meta.patches)) ids.forEach((id,i)=>weights[id]=w[i]);
+  const members=new Set(), edges=[];
+  for (let j=0;j<meta.indices.length;j+=3) for (let k=0;k<3;k++) {
+    const p=meta.indices[j+k], q=meta.indices[j+(k+1)%3];
+    if (p>q || !(weights[p] || weights[q])) continue;
+    members.add(p); members.add(q);
+    edges.push(p,q);
+  }
+  const ids=[...members], x=new Float64Array(meta.vertices), y=x.slice(), z=x.slice();
+  const N=601, edge=new Float64Array(2*N), distance=edge.slice(), source=new Int32Array(2*N);
+  const eye=550/.49, d=8;
+  for (const [bust,under,code,t] of [[85,80,'ERSC-440Q',20],[85,80,'334-1203',20],
+       [85,80,'ERSF-355Q',8],[100,80,'ERSC-440Q',20],[120,90,'ERSC-440Q',20]]) {
+    const {buffer,anatomy}=evaluate({values:{...curve,bust,under,left_tissueThickness:t,right_tissueThickness:t},
+      refs:{left:code,right:code}});
+    const v=new Float32Array(buffer), check=new Uint8Array(meta.vertices);
+    for (const id of ids) {
+      const {implant:m,sign}=v[3*id]>0?anatomy.left:anatomy.right;
+      const dx=v[3*id]-m.x, dy=v[3*id+1]-m.y, dz=v[3*id+2]-m.z;
+      const axial=Math.sin(m.yaw)*dx+Math.cos(m.yaw)*dz;
+      const u=2000*sign*(Math.cos(m.yaw)*dx-Math.sin(m.yaw)*dz)/m.width;
+      const h=2000*(Math.cos(m.pitch)*dy+Math.sin(m.pitch)*axial)/m.height;
+      const forward=Math.cos(m.pitch)*axial-Math.sin(m.pitch)*dy;
+      check[id]=weights[id]>=.04 && u>=.2 && h>.18 && Math.hypot(u,h)<=1.4 && forward>.001;
+    }
+    const limit=bust===85?15:19;
+    let count=0;
+    for (let pitch=-90;pitch<=90;pitch+=15) for (let yaw=0;yaw<360;yaw++) {
+      const a=yaw*Math.PI/180, b=pitch*Math.PI/180;
+      const c=Math.cos(a), s=Math.sin(a), up=Math.cos(b), tilt=Math.sin(b);
+      for (const id of ids) {
+        const u=v[3*id]*1000, h=v[3*id+1]*1000-1242, w=v[3*id+2]*1000-75;
+        const depth=s*u+c*w;
+        z[id]=up*depth+tilt*h;
+        const scale=eye/(eye-z[id]);
+        x[id]=(c*u-s*w)*scale;
+        y[id]=300+(up*h-tilt*depth)*scale;
+      }
+      edge.fill(-Infinity);
+      for (let j=0;j<edges.length;j+=2) {
+        const p=edges[j], q=edges[j+1];
+        const lo=Math.max(0,Math.ceil(Math.min(y[p],y[q])));
+        const hi=Math.min(N,Math.ceil(Math.max(y[p],y[q])));
+        for (let k=lo;k<hi;k++) {
+          const f=(k-y[p])/(y[q]-y[p]), w=x[p]+f*(x[q]-x[p]);
+          for (let i=k;i<2*N;i+=N) {
+            const side=i<N?w:-w;
+            if (side<=edge[i]) continue;
+            edge[i]=side;
+            source[i]=f<.5?p:q;
+            distance[i]=z[p]+f*(z[q]-z[p]);
+          }
+        }
+      }
+      for (let i=d;i<2*N-d;i++) {
+        if (!check[source[i]] || i%N<d || i%N>=N-d || !Number.isFinite(edge[i-d]+edge[i]+edge[i+d])) continue;
+        // An occlusion crossing or a near-horizontal tangent does not
+        // measure one continuous segment of the lateral breast surface.
+        const l=distance[i-d]-distance[i], r=distance[i+d]-distance[i];
+        if (Math.max(Math.abs(l),Math.abs(r))>20 || Math.abs(l+r)>12 || v[3*source[i-d]]*v[3*source[i+d]]<0) continue;
+        const left=edge[i]-edge[i-d], right=edge[i+d]-edge[i];
+        const t0=Math.atan2(left,d), t1=Math.atan2(right,d);
+        if (Math.abs(t0+t1)>1.72) continue;
+        const turn=(t0-t1)*180/Math.PI*2*d/(Math.hypot(left,d)+Math.hypot(right,d));
+        if (turn>limit || turn< -33) assert.fail([code,bust,under,yaw,pitch,turn].join(' / '));
+        count++;
+      }
+    }
+    assert.ok(count>10000,code+' 可见轮廓样本不足');
   }
 });
