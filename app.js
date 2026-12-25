@@ -44,6 +44,7 @@ const chestSteps={before:'术前调整',implant:'选择假体',surgery:'选择�
 const preopGroups={measure:'测量与组织',shape:'身材调整',coverage:'覆盖厚度',landmarks:'乳头乳晕'};
 let step='before', preop='measure', inspectionSide='left', demo='rest', girths, hasImplants=false;
 let guideMode = 'tape', tapePaths, anatomy, limited;
+let shapeControl, showShapeGuides = true;
 const beforeOnly = () => !comparing && step==='before';
 let part = 'chest', side = 'both', evaluate;
 let meta, current, reference, renderer, camera, orbit, scene, ground;
@@ -95,6 +96,7 @@ function refresh() {
 // barycentric coordinates follows the same surface through a preview edit.
 function updateLandmarks() {
   const base=hasImplants?reference:current;
+  const p=base.geometry.attributes.position.array;
   const ray=new THREE.Raycaster();
   ray.ray.direction.set(0,0,-1);
   const triangle=new THREE.Triangle(), bary=new THREE.Vector3();
@@ -107,12 +109,49 @@ function updateLandmarks() {
     const mode=state.markers[s]||'none';
     const offset=(k,fallback=0)=>(state.values[s+'_'+k]??fallback)/1000;
     const cx=region.center[0], cy=region.center[1];
-    const x=cx+sign*offset('nippleX',defaultNippleX), y=cy+offset('nippleY');
+    // Offsets are physical millimetres even when the mannequin is scaled
+    // down. Limit only the displayed marker to the front of this torso.
+    const skinX=(requested,y)=>{
+      const [a,b]=meta.torsoEdges;
+      let outer=0;
+      for (let i=0;i<a.length;i++) {
+        const j=3*a[i], k=3*b[i];
+        if ((p[j+1]>=y)===(p[k+1]>=y)) continue;
+        const t=(y-p[j+1])/(p[k+1]-p[j+1]);
+        if (p[j+2]+t*(p[k+2]-p[j+2])>0)
+          outer=Math.max(outer,sign*(p[j]+t*(p[k]-p[j])));
+      }
+      return sign*THREE.MathUtils.clamp(sign*requested,.002,outer-.002);
+    };
+    const requested=cx+sign*offset('nippleX',defaultNippleX), y=cy+offset('nippleY');
+    const x=skinX(requested,y);
     region.nipple=[x,y];
+    region.markerLimit=x!==requested ? {nipple:(x-cx)*sign*1000} : null;
+    const edge=Math.max(...tapePaths[1].points.map(q=>sign*q[0]));
+    region.foldX=sign*Math.min(sign*x,edge-.005);
     if (mode==='none') continue;
     for (const [index,kind] of ['areola','nipple'].entries()) {
       if (mode!==kind && mode!=='both') continue;
-      ray.ray.origin.set(x+(index?0:sign*offset('areolaX')),y+(index?0:offset('areolaY')),1);
+      let mx=x, my=y;
+      if (!index) {
+        const dx=sign*offset('areolaX'), dy=offset('areolaY');
+        mx+=dx;
+        my+=dy;
+        // At a narrowing edge, clipping X by itself can reverse an outward
+        // adjustment. Shorten the requested vector without rotating it.
+        if (skinX(mx,my)!==mx) {
+          let lo=0, hi=1;
+          for (let i=0;i<10;i++) {
+            const t=(lo+hi)/2;
+            if (skinX(x+t*dx,y+t*dy)===x+t*dx) lo=t;
+            else hi=t;
+          }
+          mx=x+lo*dx;
+          my=y+lo*dy;
+          (region.markerLimit??={}).areola=[lo*dx*sign*1000,lo*dy*1000];
+        }
+      }
+      ray.ray.origin.set(mx,my,1);
       const hit=ray.intersectObject(base.surface,false)[0];
       if (!hit) continue;
       const {a,b,c}=hit.face;
@@ -216,6 +255,19 @@ function showMeasurements() {
       outside.push((key==='left'?'左侧':'右侧')+'可显示至 '+width.toFixed(1)+' cm');
   }
   if ($('baseNote')) $('baseNote').textContent=outside.length?'超出模型胸壁范围，'+outside.join('，')+'。':'';
+  if ($('landmarkNote')) {
+    const limits=[], angled=[];
+    const mm=v=>(v>0?'+':'')+v.toFixed(1)+' mm';
+    for (const [s,region] of Object.entries(anatomy)) {
+      const prefix=s==='left'?'左侧':'右侧';
+      const {nipple,areola}=region.markerLimit??{};
+      if (nipple!=null) limits.push(prefix+'乳头向外 '+mm(nipple));
+      if (areola) limits.push(prefix+'乳晕中心向外 '+mm(areola[0])+'、向上 '+mm(areola[1]));
+      if (region.foldX!==region.nipple[0]) angled.push(prefix);
+    }
+    $('landmarkNote').textContent=(limits.length ? '已到体表边界，模型显示'+limits.join('，')+'。输入值保留。' : '')+
+      (angled.length ? angled.join('、')+'乳头靠外，贴肤线向内侧连接估计的下皱襞。' : '');
+  }
   if ($('implantLimit')) {
     const edges = ['left','right'].filter(s=>{
       const code=state.refs[s];
@@ -268,7 +320,53 @@ function showMeasurements() {
   $('divider').children[1].textContent=hasImplants ? '植入示意  '+preview[0].toFixed(1)+' cm' : '未选假体';
 }
 
+// Follow a single connected plane cut. A horizontal plane can also cut
+// both arms and the trunk: choose only the loop at the supplied landmark.
+// Store each crossing on its edge so it follows the same skin as we edit.
+function surfaceSection(p, [x,y,z], [nx,ny,nz], face) {
+  const faces=meta.indices, cut=new Map();
+  const edge=(a,b)=>Math.min(a,b)*p.length+Math.max(a,b);
+  const distance=new Float64Array(meta.vertices);
+  for (let i=0,j=0; i<distance.length; i++,j+=3)
+    distance[i]=(p[j]-x)*nx+(p[j+1]-y)*ny+(p[j+2]-z)*nz;
+  let next, best=Infinity;
+  for (let i=0; i<faces.length; i+=3) {
+    let a=faces[i], b=faces[i+1], c=faces[i+2];
+    const high=distance[a]>=0;
+    if (high===(distance[b]>=0)) {
+      if (high===(distance[c]>=0)) continue;
+      [a,b,c]=[c,a,b];
+    } else if (high===(distance[c]>=0)) [a,b,c]=[b,c,a];
+    if (distance[a]<0) [b,c]=[c,b];
+    const t=distance[a]/(distance[a]-distance[b]);
+    const point=[0,1,2].map(k=>p[3*a+k]+t*(p[3*b+k]-p[3*a+k]));
+    const from=edge(a,b), to=edge(a,c);
+    cut.set(from,{a:3*a,b:3*b,t,point,to});
+    if (face==null) {
+      const d=(point[0]-x)**2+(point[1]-y)**2+(point[2]-z)**2;
+      if (d<best) {best=d; next=from;}
+    } else if (i===3*face) next=to;
+  }
+  const ordered=[];
+  while (cut.has(next)) {
+    const crossing=cut.get(next);
+    cut.delete(next);
+    ordered.push(crossing);
+    next=crossing.to;
+  }
+  return ordered;
+}
+
 function drawMeasurements() {
+  if (shapeControl) {
+    setGuides(showShapeGuides ? shapeLines(shapeControl) : []);
+    // Preserve a manually chosen view while the active region is on screen.
+    if (guideLabels.length && guideLabels.every(({path})=>path.every(pt=>{
+      const p=pt.clone().project(camera);
+      return Math.abs(p.x)>1 || Math.abs(p.y)>1 || Math.abs(p.z)>1;
+    }))) frame(focused);
+    return;
+  }
   if (!anatomy || part!=='chest' || step!=='before') return setGuides([]);
   if (preop==='coverage') {
     const {sites:locations,thickness,layers}=anatomy[inspectionSide];
@@ -305,18 +403,37 @@ function drawMeasurements() {
     const region=anatomy[right?'right':'left'];
     const [x,y]=region.nipple, bottom=tapePaths[1].points[0][1];
     const neck=view.geometry.boundingBox.max.y;
-    const markers=[[0,neck-(neck-region.center[1])*.34],[x,y],[x,bottom+(y-bottom)*.055]];
-    for(let i=0;i<2;i++) {
-      const points=[];
-      for(let j=0;j<=16;j++) {
-        const t=j/16, a=markers[i], b=markers[i+1];
-        ray.ray.origin.set(a[0]*(1-t)+b[0]*t,a[1]*(1-t)+b[1]*t,1);
-        ray.ray.direction.set(0,0,-1);
-        const hit=ray.intersectObject(view.surface,false)[0];
-        if(hit) points.push(hit.point.toArray());
+    const notch=neck-(neck-region.center[1])*.34;
+    const label=right?'右侧':'左侧';
+    const upper=[];
+    let nipple;
+    ray.ray.direction.set(0,0,-1);
+    for (let j=0; j<=16; j++) {
+      const t=j/16;
+      ray.ray.origin.set(x*t,notch*(1-t)+y*t,1);
+      nipple=ray.intersectObject(view.surface,false)[0];
+      if (nipple) upper.push(nipple.point.toArray());
+    }
+    if (nipple && y>bottom) {
+      lines.push({points:upper,color:colors[0],label:label+' SN–N · 上切迹至乳头 · 示意'});
+      // Follow the underside all the way to the wall. Tilt the cut only
+      // where the marker would otherwise miss the lateral end of the fold.
+      const lower=[nipple.point.toArray()];
+      const normal=[1,(region.foldX-x)/(y-bottom),0];
+      const section=surfaceSection(view.geometry.attributes.position.array,lower[0],normal,nipple.faceIndex);
+      let end=0;
+      for (const {point} of section) {
+        const last=lower.at(-1);
+        if (last[1]>=bottom && point[1]<bottom) {
+          // Only the last descending crossing belongs to the thorax.
+          const t=(bottom-last[1])/(point[1]-last[1]);
+          end=lower.push([region.foldX,bottom,last[2]+t*(point[2]-last[2])]);
+        }
+        if (point[1]<bottom-(region.center[1]-bottom) || point[1]>y || point[2]<0) break;
+        lower.push(point);
       }
-      const name=i?' N–IMF · 乳头至下皱襞':' SN–N · 上切迹至乳头';
-      lines.push({points,color:colors[i],label:(right?'右':'左')+'侧'+name+' · 示意'});
+      if (end) lines.push({points:lower.slice(0,end),color:colors[1],
+        label:label+' N–IMF · 乳头至下皱襞 · 示意'});
     }
   }
   setGuides(lines);
@@ -882,6 +999,25 @@ function frame(local) {
   const size = box.getSize(new THREE.Vector3());
   const scale = size.y / 1.462;
   const target = sections[part].view;
+  if (local && shapeControl && showShapeGuides) {
+    const key=shapeControl[0];
+    const paths=shapeLines(shapeControl);
+    const bounds=new THREE.Box3();
+    for (const {points} of paths) for (const point of points)
+      bounds.expandByPoint(new THREE.Vector3(...point));
+    if (!bounds.isEmpty() && key!=='scale') {
+      const span=bounds.getSize(new THREE.Vector3());
+      const rear=key==='back' || key==='*_glute' || key.startsWith('skel_spine_');
+      const oblique=key==='skel_*_toe_base' || key==='*_foot' || key==='abdomen' || key==='*_projection';
+      const angle=rear ? 180 : oblique ? (side==='right' ? -55 : 55) : 0;
+      const width=oblique ? Math.hypot(span.x,span.z) : span.x;
+      const distance=Math.max(.56,span.y*3.3,width*2.95/camera.aspect)+span.z/2;
+      bounds.getCenter(orbit.target);
+      focused=true;
+      return viewAngle(angle,distance,oblique ? .16 : .035);
+    }
+    local=false;
+  }
   focused = Boolean(local && target);
   if (!focused) {
     box.getCenter(orbit.target);
@@ -916,21 +1052,63 @@ function setGuides(lines) {
   for (const {points, closed, label, color,site} of lines) {
     if (!points.length) continue;
     const path = points.map(p => new THREE.Vector3(...p));
-    if (closed || path.length===1) path.push(path[0]);
-    const geometry = new THREE.BufferGeometry().setFromPoints(path);
+    if (closed) path.push(path[0]);
     const tint = new THREE.Color(color).convertSRGBToLinear();
-    // Draw the hidden portion through the body, then brighten visible dashes.
-    const material = new THREE.LineDashedMaterial({
-      color:tint, transparent:true, depthWrite:false, opacity:label ? 1 : .65
-    });
-    const front = new THREE.Line(geometry,material);
-    front.computeLineDistances();
-    const back = new THREE.Line(geometry,material.clone());
-    back.material.depthTest = false;
-    back.material.opacity = closed ? .28 : .48;
-    back.renderOrder = 2;
-    front.renderOrder = 3;
-    measureOverlay.add(back,front);
+    if (path.length>1) {
+      // WebGL lines can be just one device pixel wide. Use a camera-facing
+      // ribbon with a dark edge, keeping the original 3D path and depth test.
+      const geometry = new THREE.BufferGeometry().setFromPoints(path.flatMap(p=>[p,p]));
+      const slopes=[], uv=[], indices=[];
+      let length=0;
+      for (const [i,point] of path.entries()) {
+        const prev=path[i-1] ?? (closed ? path.at(-2) : point);
+        const next=path[i+1] ?? (closed ? path[1] : point);
+        const tangent=next.clone().sub(prev).normalize();
+        slopes.push(...tangent.toArray(),...tangent.toArray());
+        if (i) length+=point.distanceTo(prev);
+        uv.push(length,-1,length,1);
+        const j=i*2;
+        if (i) indices.push(j-2,j-1,j, j,j-1,j+1);
+      }
+      geometry.setAttribute('slope',new THREE.Float32BufferAttribute(slopes,3));
+      geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+      geometry.setIndex(indices);
+      const material = new THREE.ShaderMaterial({
+        side:THREE.DoubleSide,transparent:true,depthWrite:false,
+        uniforms:{tint:{value:tint},alpha:{value:label ? 1 : .76},pixel:{value:new THREE.Vector2()}},
+        vertexShader:`
+          attribute vec3 slope;
+          uniform vec2 pixel;
+          varying vec2 dash;
+          void main() {
+            vec4 p=modelViewMatrix*vec4(position,1.);
+            vec3 t=mat3(modelViewMatrix)*slope;
+            vec2 d=t.xy*(-p.z)+p.xy*t.z;
+            vec2 normal=vec2(-d.y,d.x)/max(length(d),.000001);
+            p.xy+=normal*uv.y*1.5*pixel.y*(-p.z);
+            gl_Position=projectionMatrix*p;
+            dash=vec2(uv.x/pixel.x,uv.y);
+          }`,
+        fragmentShader:`
+          uniform vec3 tint;
+          uniform float alpha;
+          varying vec2 dash;
+          void main() {
+            if (mod(dash.x,11.)>7.) discard;
+            float edge=abs(dash.y);
+            gl_FragColor=vec4(mix(tint,tint*.035,smoothstep(.42,.61,edge)),
+                              alpha*(1.-smoothstep(.72,1.,edge)));
+            #include <encodings_fragment>
+          }`
+      });
+      const front = new THREE.Mesh(geometry,material);
+      const back = new THREE.Mesh(geometry,material.clone());
+      back.material.depthTest=false;
+      back.material.uniforms.alpha.value=closed ? .37 : .75;
+      back.renderOrder=2;
+      front.renderOrder=3;
+      measureOverlay.add(back,front);
+    }
     if (!label) continue;
     if (!closed) {
       sphere ??= new THREE.SphereGeometry(1,12,8);
@@ -953,16 +1131,16 @@ function setGuides(lines) {
 
 function positionGuides(w,h) {
   camera.updateMatrixWorld();
-  const pixel = 2 * camera.position.distanceTo(orbit.target) / (camera.projectionMatrix.elements[5] * h);
+  const angularPixel = 2 / (camera.projectionMatrix.elements[5] * h);
+  const pixel = angularPixel * camera.position.distanceTo(orbit.target);
   // Lift the stroke slightly towards the camera to avoid flicker at skin contact.
   camera.getWorldDirection(measureOverlay.position).multiplyScalar(-Math.min(.0015,pixel));
   for (const item of measureOverlay.children) {
-    if (item.isLine) {
-      item.material.dashSize = 6 * pixel;
-      item.material.gapSize = 4 * pixel;
-    } else item.scale.setScalar(3.4 * pixel);
+    if (item.material.isShaderMaterial) item.material.uniforms.pixel.value.set(pixel,angularPixel);
+    else item.scale.setScalar(3.4 * pixel);
   }
-  const placed = [];
+  const placed = [], tools=$('viewTools');
+  const limit = w - (comparing || tools.offsetWidth>tools.offsetHeight ? 8 : tools.offsetWidth+32);
   const top = (h < 400 ? 45 : 72) + (comparing ? 36 : 0);
   const bottom = h - (h < 400 ? 44 : 74);
   const clamp = (x,min,max) => Math.max(min,Math.min(x,max));
@@ -980,13 +1158,14 @@ function positionGuides(w,h) {
     }
     tag.hidden = !left || left.x > w || right.x < 0 || bounds.min.y > h || bounds.max.y < 0;
     if (tag.hidden) continue;
+    tag.style.maxWidth=Math.max(1,limit-8)+'px';
     const width = tag.offsetWidth, height = tag.offsetHeight;
-    const limit = w - (comparing ? 8 : $('viewTools').offsetWidth + 32);
     const spaceLeft = left.x - width - 8, spaceRight = limit - width - right.x;
     const radial=site==='medial' || site==='lateral';
     const pointsLeft=(inspectionSide==='right') !== (site==='medial');
+    const bilateral=shapeControl ? guideLabels.length>1 : guideMode==='width';
     const onLeft = radial ? (camera.position.z>orbit.target.z ? pointsLeft : !pointsLeft) :
-      site ? spaceLeft>spaceRight : guideMode==='width' ? left.x+right.x < w :
+      site ? spaceLeft>spaceRight : bilateral ? left.x+right.x < w :
       (Math.abs(spaceLeft-spaceRight) < 30 || Math.min(spaceLeft,spaceRight) > 32
       ? placed.length % 2 === 0 : spaceLeft > spaceRight);
     const anchor = onLeft ? left : right;
@@ -1155,6 +1334,109 @@ function section(title) {
 const sides = () => side==='both' ? ['left','right'] : [side];
 const keys = key => key.includes('*') ? sides().map(s => key.replace('*',s)) : [key];
 
+// Guide landmarks in millimetres on the fixed Body v4 template. A pair of
+// endpoints shows a direction or span. A plane through a landmark follows
+// the skin; an optional clip keeps just the relevant part of that loop.
+// These are control illustrations, not anatomical measurements.
+const waistBand={at:[0,1015,165]};
+const thighBand={at:[122,634,100],normal:[-.16,1,.06]};
+const calfBand={at:[152,310,39],normal:[-.16,1,-.1]};
+const palmBand={at:[557,980,91],normal:[.73,-.67,.15]};
+const breastArc={at:[81,1235,166],normal:[1,0,0],
+  clip:([,y,z])=>y>1.154 && y<1.327 && z>.09};
+const shapePaths = {
+  body_000:[waistBand,{...thighBand,both:true}],
+  body_001:[{at:[81,1235,166]},{at:[90,873,-120]}],
+  body_002:[{...thighBand,both:true},{...calfBand,both:true}],
+  skel_spine_1:[{ends:[[0,864,-92],[0,1030,-76]]}],
+  skel_spine_2:[{ends:[[0,1030,-76],[0,1180,-68]]}],
+  skel_spine_3:[{ends:[[0,1180,-68],[0,1380,-79]]}],
+  neck:[{at:[0,1455,82]}],
+  skel_head:[{ends:[[0,1396,88],[0,1462,82]]}],
+  'skel_*_arm':[{ends:[[0,1396,88],[193,1372,34]]}],
+  '*_shoulder':[{at:[160,1375,53],normal:[1,.25,0]}],
+  '*_projection':[{at:[82,1236,166],clip:([x,,z])=>Math.abs(x)>.04 && Math.abs(x)<.125 && z>.11}],
+  '*_width':[{at:[82,1236,166],clip:([x,,z])=>Math.abs(x)>.012 && z>.092}],
+  '*_height':[breastArc],
+  '*_upper':[{...breastArc,at:[81,1289,150],clip:([,y,z])=>y>1.235 && y<1.336 && z>.09}],
+  '*_lower':[{...breastArc,at:[81,1198,155],clip:([,y,z])=>y>1.158 && y<1.235 && z>.09}],
+  '*_outward':[{ends:[[12,1236,138],[125,1236,147]]}],
+  '*_lift':[breastArc],
+  waist:[{ends:[[-165,1012,18],[165,1012,18]]}],
+  abdomen:[{at:[0,1017,166],clip:([,,z])=>z>.111}],
+  back:[{at:[0,1205,-80],clip:([,,z])=>z<-.035}],
+  pelvis:[{ends:[[-197,832,22],[197,832,22]]}],
+  '*_glute':[{at:[94,872,-120],normal:[1,0,0],clip:([,y,z])=>y>.764 && y<.97 && z<-.05}],
+  'skel_*_leg':[{ends:[[0,869,140],[127,871,99]]}],
+  '*_arm':[{at:[265,1244,36],normal:[.73,-.68,-.06]}],
+  '*_elbow':[{at:[447,1078,54],normal:[.72,-.68,.15]}],
+  'skel_*_elbow':[{ends:[[178,1372,39],[364,1163,15]]}],
+  'skel_*_hand':[{ends:[[364,1163,15],[515,1019,60]]}],
+  '*_hand':[{ends:[[515,1019,60],[655,892,91]]}],
+  hand_000:[{...palmBand,both:true}],
+  hand_001:[{...palmBand,at:[574,962,94],both:true}],
+  '*_leg':[thighBand],
+  '*_knee':[calfBand],
+  'skel_*_knee':[{ends:[[96,873,124],[138,462,58]]}],
+  'skel_*_foot':[{ends:[[138,462,58],[178,85,-4]]}],
+  '*_foot':[{at:[182,61,33],normal:[.15,0,1]}],
+  'skel_*_toe_base':[{ends:[[180,76,-24],[196,47,100]]}]
+};
+
+const shapeBindings=new Map();
+function shapeLines([key,name,,,unit='mm']) {
+  const mesh=hasImplants && (comparing || beforeOnly()) ? reference : current;
+  const p=mesh.geometry.attributes.position.array;
+  const color=measureColors[0], lines=[];
+  const paired=key.includes('*');
+  const labelFor=s=>{
+    const value=state.values[key.replace('*',s)]??0;
+    const prefix=paired ? (s==='left' ? '左' : '右') : '';
+    const label=key.startsWith('skel_spine_') && part==='whole' ? '躯干'+name : name;
+    return prefix+label+' · '+(value>0?'+':'')+value+' '+unit;
+  };
+  if (key==='scale') {
+    const {min,max}=mesh.geometry.boundingBox;
+    const x=max.x+.018*(max.y-min.y);
+    return [{points:[[x,min.y,0],[x,max.y,0]],color,label:labelFor('')}];
+  }
+  for (const [i,path] of shapePaths[key].entries()) {
+    const targets=paired ? sides() : path.both ? ['left','right'] : [''];
+    for (const s of targets) {
+      const id=key+i+s;
+      let binding=shapeBindings.get(id);
+      if (!binding) {
+        const sign=s==='right' ? -1 : 1;
+        const local=([x,y,z])=>[sign*x/1000,y/1000,z/1000];
+        if (path.ends) {
+          binding=path.ends.map(point=>{
+            const [x,y,z]=local(point);
+            let best=Infinity,a=0;
+            for (let j=0; j<meta.template.length; j+=3) {
+              const d=(meta.template[j]-x)**2+(meta.template[j+1]-y)**2+(meta.template[j+2]-z)**2;
+              if (d<best) {best=d; a=j;}
+            }
+            return {a,b:a,t:0};
+          });
+        } else {
+          const [nx,ny,nz]=path.normal??[0,1,0];
+          binding=surfaceSection(meta.template,local(path.at),[sign*nx,ny,nz]);
+          if (path.clip) {
+            const outside=({point})=>!path.clip(point);
+            const end=binding.findIndex(outside);
+            if (end>=0) binding=binding.slice(binding.findLastIndex(outside)+1).concat(binding.slice(0,end));
+          }
+        }
+        shapeBindings.set(id,binding);
+      }
+      const points=binding.map(({a,b,t})=>[0,1,2].map(k=>p[a+k]+t*(p[b+k]-p[a+k])));
+      lines.push({points,color,closed:!path.ends && !path.clip,
+        label:!i && (paired || s!=='right') ? labelFor(s) : ''});
+    }
+  }
+  return lines;
+}
+
 // Explain what the field actually changes. None of the offsets are diagnoses.
 const meanings = {
   '*_nippleX':'乳头中心到模板参考点的水平偏移。正值朝同侧腋窝，负值朝胸骨。贴肤路径端点同步移动。',
@@ -1201,13 +1483,43 @@ const meanings = {
   'skel_*_toe_base':'增加踝至趾根的模型骨段长度，不能换算成鞋码。'
 };
 
-function slider(parent, [key,label,min,max,unit='mm',step=1,fallback=0]) {
+function slider(parent, control) {
+  const [key,label,min,max,unit='mm',step=1,fallback=0]=control;
   const fields = keys(key);
   const values = fields.map(k => state.values[k] ?? (k.endsWith('_spread') ? 50 : fallback));
   const row = document.createElement('div');
   row.innerHTML = '<div class="label"><span></span><div class="value"><input type="number">'+unit+'</div></div><input type="range">';
   row.querySelector('span').textContent = label;
   const [number,range] = row.querySelectorAll('input');
+  const guided=key==='scale' || Object.hasOwn(shapePaths,key);
+  function activate(zoom=false) {
+    if (!guided || (shapeControl===control && !zoom)) return;
+    shapeControl=control;
+    if (zoom && !showShapeGuides) {
+      showShapeGuides=true;
+      panel();
+    } else if (showShapeGuides) {
+      for (const el of settings.querySelectorAll('[data-shape]'))
+        el.classList.toggle('guided',el===row);
+      drawMeasurements();
+    }
+    if (zoom) frame(true);
+  }
+  if (guided) {
+    row.dataset.shape=key;
+    row.classList.toggle('guided',showShapeGuides && shapeControl===control);
+    const locate=document.createElement('button');
+    locate.type='button';
+    locate.className='locate';
+    locate.setAttribute('aria-label','定位'+label);
+    locate.title='在模型上定位'+label;
+    locate.innerHTML=label+'<i>'+icon('focus')+'</i>';
+    row.querySelector('.label span').replaceWith(locate);
+    locate.onclick=()=>activate(true);
+    for (const input of [number,range]) {
+      input.onfocus=input.onpointerdown=()=>activate();
+    }
+  }
   const meaning = document.createElement('p');
   meaning.className='meaning';
   meaning.id='meaning-'+key.replace('*','side');
@@ -1237,6 +1549,7 @@ function slider(parent, [key,label,min,max,unit='mm',step=1,fallback=0]) {
     editing = true;
     show(value);
     for (const k of fields) state.values[k] = value;
+    activate();
     refresh();
   }
   range.oninput = () => assign(Number(range.value));
@@ -1333,6 +1646,7 @@ function landmarkControls() {
   }));
   el.insertAdjacentHTML('beforeend','<p>小圆点表示乳头中心，浅色圆面表示乳晕范围。标记贴合体表，只在实体视图显示，大小仅供定位。左右以患者自身为准。</p>');
   const pos=section('术前位置微调');
+  pos.insertAdjacentHTML('beforeend','<p class="warning" id="landmarkNote"></p>');
   pos.insertAdjacentHTML('beforeend','<p class="legend">先定位乳头，乳晕会随之移动。需要偏心时再单独调乳晕。负值分别向内、向下。</p>');
   markerControls.forEach(row=>slider(pos,row));
   pos.insertAdjacentHTML('beforeend','<p>位置以模板估计点为起点。对比窗口中，标记跟随同一处网格移动。此处不预测术后乳头位置。</p>');
@@ -1501,13 +1815,13 @@ function patientControls() {
   const widths=guideMode==='width';
   const surface=guideMode==='surface';
   if (surface) {
-    sub.innerHTML='<p class="method">自然站立，双臂放松。沿同侧体表用软尺分段测量。<br><b class="mint">SN–N</b> · 两锁骨间正中凹陷至乳头中心。<br><b class="amber">N–IMF</b> · 乳头中心向下至乳房下皱襞。</p>';
+    sub.innerHTML='<p class="method">自然站立，双臂放松。沿同侧体表用软尺分段测量。<br><b class="mint">SN–N</b> · 两锁骨间正中凹陷至乳头中心。<br><b class="amber">N–IMF</b> · 从乳头中心沿下极贴肤量至乳房与胸壁交界的下皱襞。下缘遮住皱襞时，终点仍在皱襞处。</p>';
     for (const s of ['left','right']) {
       const prefix=s==='left'?'左':'右';
       sub.insertAdjacentHTML('beforeend','<div class="tape"><label class="mint">'+prefix+'侧 SN–N<input id="'+s+'_snN" type="number" placeholder="自然位"></label>'+
         '<label class="amber">'+prefix+'侧 N–IMF<input id="'+s+'_nImf" type="number" placeholder="自然位"></label></div>');
     }
-    sub.insertAdjacentHTML('beforeend','<p>仅随方案记录，不驱动形变。乳头端点可在“乳头乳晕”中校准，皱襞点为估计位置。虚线只演示路线。自然位与牵拉位分开记录，牵拉测量交给医生。</p>');
+    sub.insertAdjacentHTML('beforeend','<p class="warning" id="landmarkNote"></p><p>仅随方案记录，不驱动形变。乳头端点可在“乳头乳晕”中校准，皱襞点为估计位置。虚线只演示路线。自然位与牵拉位分开记录，牵拉测量交给医生。</p>');
   } else if (widths) {
     sub.innerHTML='<div class="tape"><label class="mint">左乳基底宽<input id="left_baseWidth" type="number"></label>'+
       '<label class="amber">右乳基底宽<input id="right_baseWidth" type="number"></label></div><p class="warning" id="baseNote"></p>'+
@@ -1516,7 +1830,7 @@ function patientControls() {
   } else {
     sub.innerHTML='<div class="tape"><label class="mint">上胸围<input id="bust" type="number"></label>'+
       '<label class="amber">下胸围<input id="under" type="number"></label></div><p id="measured"></p>'+
-      '<p>两项填齐后，按上下胸围差调整乳房，保持躯干不变。虚线标注模型读数，可与实测围度不同。</p>'+
+      '<p>填齐后按围差调整乳房，保持躯干不变。围差增大时，下缘可低于估计的下皱襞。乳头高度可单独调整。虚线显示模型围度，可与实测值不同。</p>'+
       '<p class="method">自然站立，双臂放松，正常呼吸。软尺贴合不勒紧，背后保持水平。<br><b class="mint">上胸围</b> · 经过乳房最丰满处绕一周。<br><b class="amber">下胸围</b> · 在乳房下缘紧下方绕一周。</p>';
   }
   for (const input of sub.querySelectorAll('input')) {
@@ -1570,7 +1884,6 @@ function panel() {
   $('panelName').textContent=chest?'胸部方案':page.name;
   $('workflow').hidden=$('stepActions').hidden=!chest;
   $('clear').hidden=chest && step==='result';
-  $('focus').disabled = !page.view;
   dirty=true;
   settings.replaceChildren();
   if (chest) {
@@ -1601,6 +1914,10 @@ function panel() {
   const shape=before && preop==='shape';
   const groups=shape ? {'整体比例':sections.whole.groups['整体比例'],...page.groups} : chest ? {} : page.groups;
   const controls=Object.values(groups).flat();
+  if (!controls.includes(shapeControl)) shapeControl=controls[0];
+  $('shapeHints').hidden=!shapeControl;
+  pressed($('shapeHints'),showShapeGuides);
+  $('focus').disabled=!page.view && !(shapeControl && showShapeGuides);
   if (before && preop==='coverage') {
     buttonRow(settings,{left:'左侧',right:'右侧'},inspectionSide,key=>{
       inspectionSide=key;
@@ -1610,7 +1927,7 @@ function panel() {
     buttonRow(settings,{both:'双侧联动',left:'左侧',right:'右侧'},side,value=>{
       side=value;
       panel();
-      if (focused && part==='arms') frame(true);
+      if (focused && (part==='arms' || shapeControl)) frame(true);
     },'segments');
   }
   if (before) {
@@ -1626,6 +1943,9 @@ function panel() {
     }
   }
   showMeasurements();
+  if (shapeControl && showShapeGuides) {
+    settings.insertAdjacentHTML('beforeend','<p class="guide-help">点击参数名定位到对应部位。虚线旁的数值表示模型调节量。</p>');
+  }
   if (part==='whole'||shape) {
     const el = section('体型预设');
     if (shape) el.insertAdjacentHTML('beforeend','<p>先选全身体型，再调整下方的整体比例和胸部轮廓。肩颈、腰背和四肢可在身体部位菜单中单独调节。</p>');
@@ -1694,6 +2014,10 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href),10000);
 }
 function connectControls() {
+  $('shapeHints').onclick=()=>{
+    showShapeGuides=!showShapeGuides;
+    panel();
+  };
   $('xray').onclick=()=>{
     if (display!=='solid') document.querySelector('[data-display=solid]').click();
     xray=!xray;
@@ -1813,7 +2137,8 @@ function connectControls() {
     for (const button of settings.querySelectorAll('.result-mode button'))
       pressed(button,button.dataset.key===(comparing?'compare':'single'));
     resize();
-    if (focused && sections[part].view) {
+    if (shapeControl) drawMeasurements();
+    if (focused && (sections[part].view || shapeControl)) {
       const angle=orbit.getAzimuthalAngle()*180/Math.PI;
       frame(true);
       viewAngle(angle);
