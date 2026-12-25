@@ -286,21 +286,33 @@ function showMeasurements() {
     }
     $('implantLimit').textContent=warnings.join('');
   }
-  const {bust,under}=state.values;
-  const difference=bust-under, actual=base[0]-base[1];
+  const {bust,under,chestWidth,chestDepth}=state.values;
+  const width=+tapePaths[1].width.toFixed(1), depth=+tapePaths[1].depth.toFixed(1);
   const paired=bust!=null && under!=null;
-  const missed=paired && (difference<=0 || Math.abs(difference-actual)>.15);
+  const dimensions=chestWidth!=null || chestDepth!=null;
+  const unmatched=[];
   let fitNote='';
-  if (paired) {
-    fitNote=difference<=0 ? '请核对上下胸围，围差须大于 0。当前保留原有胸型。' :
-      '输入围差 '+difference.toFixed(1)+' cm · 模型围差 '+actual.toFixed(1)+' cm。'+
-      (missed?'已到当前体型的局部调整范围。':'');
+  if (paired && bust>under) {
+    fitNote='模型上胸围 '+base[0].toFixed(1)+' cm，下胸围 '+base[1].toFixed(1)+' cm。';
+    if (dimensions) fitNote+='下围截面宽 '+width.toFixed(1)+' cm，厚 '+depth.toFixed(1)+' cm。';
+    if (base[0]!==bust) unmatched.push('上胸围');
+    if (base[1]!==under) unmatched.push('下胸围');
+    if (chestWidth!=null && width!==chestWidth) unmatched.push('胸廓宽度');
+    if (chestDepth!=null && depth!==chestDepth) unmatched.push('前后厚度');
+    if (unmatched.length) fitNote+=unmatched.join('、')+'未能匹配，请核对尺寸或调整体型。输入值已保留。';
+  } else if (paired) {
+    fitNote='上胸围应大于下胸围，请核对输入。当前保留原有胸型。';
   } else if (bust!=null || under!=null) {
-    fitNote='补填'+(bust==null?'上胸围':'下胸围')+'后才会调整胸型。';
+    fitNote='补填'+(bust==null?'上胸围':'下胸围')+'后才会拟合胸廓和胸型。';
+  } else if (dimensions) {
+    fitNote='请补填上胸围和下胸围，再按截面尺寸调整胸廓。';
   }
+  const missed=paired && (bust<=under || unmatched.length>0);
   if ($('measured')) {
     $('bust').placeholder=base[0].toFixed(1);
     $('under').placeholder=base[1].toFixed(1);
+    $('chestWidth').placeholder=width.toFixed(1);
+    $('chestDepth').placeholder=depth.toFixed(1);
     $('measured').textContent=fitNote;
     $('measured').classList.toggle('warning',missed);
   }
@@ -1790,7 +1802,8 @@ function coverageControls() {
 
 
 // Input limits for the editor, shared by on-screen entry and JSON import.
-const measurementLimits = new Map([['bust',[35,180]], ['under',[35,180]]]);
+const measurementLimits = new Map([['bust',[35,180]], ['under',[35,180]],
+  ['chestWidth',[1,90]], ['chestDepth',[1,90]]]);
 for (const s of ['left','right']) {
   measurementLimits.set(s+'_spread',[0,100]);
   measurementLimits.set(s+'_baseWidth',[1,35]);
@@ -1829,9 +1842,14 @@ function patientControls() {
       '<p>左右分别填写。虚线端点由网格估计，输入只校准预览的横向边界。边界不清时留空。</p>';
   } else {
     sub.innerHTML='<div class="tape"><label class="mint">上胸围<input id="bust" type="number"></label>'+
-      '<label class="amber">下胸围<input id="under" type="number"></label></div><p id="measured"></p>'+
-      '<p>填齐后按围差调整乳房，保持躯干不变。围差增大时，下缘可低于估计的下皱襞。乳头高度可单独调整。虚线显示模型围度，可与实测值不同。</p>'+
+      '<label class="amber">下胸围<input id="under" type="number"></label></div>'+
+      '<details><summary>下胸围截面尺寸（选填）</summary><div class="tape">'+
+      '<label>胸廓宽度<input id="chestWidth" type="number"></label>'+
+      '<label>前后厚度<input id="chestDepth" type="number"></label></div>'+
+      '<p>在下胸围同一高度，分别填写躯干最左到最右、最前到最后的直线距离。可只填一项。尺寸冲突时优先匹配围度。</p></details>'+
+      '<p id="measured"></p><p>填齐两项围度后，先按下胸围调整胸廓，再拟合上胸围。虚线和空白框内的数字显示模型当前尺寸。</p>'+
       '<p class="method">自然站立，双臂放松，正常呼吸。软尺贴合不勒紧，背后保持水平。<br><b class="mint">上胸围</b> · 经过乳房最丰满处绕一周。<br><b class="amber">下胸围</b> · 在乳房下缘紧下方绕一周。</p>';
+    sub.querySelector('details').open=state.values.chestWidth!=null || state.values.chestDepth!=null;
   }
   for (const input of sub.querySelectorAll('input')) {
     const id=input.id;
@@ -1993,6 +2011,8 @@ function panel() {
       if (preop==='measure') {
         delete state.values.bust;
         delete state.values.under;
+        delete state.values.chestWidth;
+        delete state.values.chestDepth;
         for (const s of ['left','right']) {
           delete state.tissue[s];
           for (const k of ['baseWidth','snN','nImf','spread']) delete state.values[s+'_'+k];

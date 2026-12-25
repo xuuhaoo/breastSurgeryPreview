@@ -110,9 +110,91 @@ function createGeometryEditor(meta) {
       }
       return length;
     }
+    if (trace) {
+      const depths=points.map(p=>p[1]);
+      const back=Math.min(...depths), front=Math.max(...depths);
+      trace.width=(points.at(-1)[0]-points[0][0])*scale*100;
+      trace.depth=(front-back)*scale*100;
+      trace.centerZ=(front+back)/2;
+    }
     const lower = chainLength();
     points.reverse();
     return (lower + chainLength()) * scale * 100;
+  }
+
+  // Deform the existing cross-section, keeping the midline and the model's
+  // asymmetry. All lengths in the solver include the final display scale.
+  function fitThorax(vertices, values, scale, peak, fold, fixed) {
+    const {under, bust, chestWidth, chestDepth}=values;
+    const section={points:[]};
+    const initial=circumference(vertices,fold,scale,section);
+    const {width,depth,centerZ}=section;
+    const original=vertices.slice();
+    const both=chestWidth!=null && chestDepth!=null;
+    const band=[];
+    for (let i=0;i<torsoStrength.length;i++) {
+      if (!torsoStrength[i]) continue;
+      const p=3*i, y=template[p+1];
+      // Full weight at the tape, fading out towards the waist and axilla.
+      const weight=torsoStrength[i]*smooth((y-.96)/.17)*smooth((1.325-y)/.108);
+      if (!weight) continue;
+      const x=original[p], z=original[p+2]-centerZ;
+      const h=original[p+1]-fold;
+      const upper=fixed.has(p) ? 0 : smooth((h-.018)/Math.max(.045,peak-fold-.018));
+      // When both diameters are supplied, vary the rounding between the
+      // four extrema. Leave the cardinal points and upper chest in place.
+      const corner=both ? (1-upper)*smooth(1-(200*scale*x/width)**2)
+        *smooth(1-(200*scale*z/depth)**2) : 0;
+      band.push([p,x,z,weight,upper,corner]);
+    }
+    // Bound the change relative to the chosen preset even for contradictory
+    // inputs. The caller remeasures the mesh after the triangle checks.
+    const span=.35;
+    const bound=s=>clamp(s,1-span,1+span);
+    let sx=bound(under/initial), sz=sx;
+    let rounding=0;
+    function shape(taper) {
+      for (const [p,x,z,w,upper,corner] of band) {
+        const factor=1+rounding*corner+taper*upper;
+        vertices[p]=original[p]+w*x*(sx*factor-1);
+        vertices[p+2]=original[p+2]+w*z*(sz*factor-1);
+      }
+    }
+    if (chestWidth!=null || chestDepth!=null) {
+      // Solve the free diameter (or rounding when both are known) first.
+      // Beyond its bounds, gradually relax the supplied dimensions to keep
+      // the tape length continuous even for incompatible measurements.
+      const x=chestWidth==null ? 1 : bound(chestWidth/width);
+      const z=chestDepth==null ? 1 : bound(chestDepth/depth);
+      const range=both ? .25 : span;
+      let hi=range+2*span, lo=-hi;
+      for (let step=0;step<16;step++) {
+        const t=(lo+hi)/2;
+        const free=clamp(t,-range,range), extra=t-free;
+        if (both) rounding=free;
+        sx=bound(x+(chestWidth==null ? t : extra));
+        sz=bound(z+(chestDepth==null ? t : extra));
+        shape(0);
+        const length=circumference(vertices,fold,scale);
+        if (Math.abs(length-under)<.002) break;
+        if (length<under) lo=t;
+        else hi=t;
+      }
+    } else shape(0);
+    // Share large changes with the upper thorax before fine fitting the
+    // front patches. Keep the edges crossing the lower tape stationary.
+    const upper=circumference(vertices,peak,scale);
+    const delta=bust-upper;
+    const change=delta-clamp(delta,-3*scale,7*scale);
+    if (change) {
+      // The axillary fade makes the response weaker than uniform scaling.
+      // Use the measured change to correct the initial taper once.
+      const taper=clamp(change/upper,-.15,.08);
+      shape(taper);
+      const moved=circumference(vertices,peak,scale)-upper;
+      if (Math.abs(moved)>.01) shape(clamp(taper*change/moved,-.15,.08));
+    }
+    return limitEdits(vertices,original);
   }
 
   function patchCenter(vertices, [ids, weights]) {
@@ -145,8 +227,8 @@ function createGeometryEditor(meta) {
     chestNeighbors.get(b)?.push(a);
   }
 
-  // A tape difference constrains the two front patches together. Keep the
-  // body chosen in the shape editor, including its own underbust section.
+  // Fit the absolute upper tape using both front patches together while
+  // preserving the already fitted underbust section.
   function fitBust(vertices, original, scale, [peak, fold], initial, target, fixed) {
     const expanding = target > initial;
     // Integrate depth over oriented triangle projections. The change is a
@@ -793,20 +875,11 @@ function createGeometryEditor(meta) {
     }
     if (!reference) smoothBack();
     let limited = reference ? limitEdits(base, reference) : false;
-    const centers = {left:patchCenter(base,patches.left), right:patchCenter(base,patches.right)};
-    const peak = (centers.left[1]+centers.right[1])/2;
-    const levels = [peak, under];
-    const guides = levels.map(y=>({points:[],closed:true}));
-    // Trace the thoracic tape before any tissue can hang over it. Only the
-    // upper perimeter changes. Do not lower nipple anchors with the mesh mean.
-    const measured = levels.map((y,i)=>circumference(base,y,scale,guides[i]));
-    const target=measured[1]+(values.bust-values.under);
-    const fit=values.bust!=null && values.under!=null && values.bust>values.under
-      && Math.abs(target-measured[0])>=.05;
-    // Preserve both ends of each original tape crossing in both views,
-    // including triangle diagonals not in the quad-neighbor graph.
+    const paired=values.bust!=null && values.under!=null && values.bust>values.under;
+    // The horizontal thorax fit preserves crossing IDs. Lock both ends
+    // of these edges for the upper fit and implant, including diagonals.
     const fixed=new Set();
-    if (fit || hasImplants) {
+    if (paired || hasImplants) {
       for (let i=0; i<torsoEdges[0].length; i++) {
         const p=3*torsoEdges[0][i], q=3*torsoEdges[1][i];
         if ((base[p+1]>=under)!==(base[q+1]>=under)) {
@@ -815,8 +888,19 @@ function createGeometryEditor(meta) {
         }
       }
     }
+    const centers = {left:patchCenter(base,patches.left), right:patchCenter(base,patches.right)};
+    const peak = (centers.left[1]+centers.right[1])/2;
+    if (paired) {
+      if (fitThorax(base,values,scale,peak,under,fixed)) limited=true;
+      for (const side of ['left','right']) centers[side]=patchCenter(base,patches[side]);
+    }
+    const levels = [peak, under];
+    const guides = levels.map(()=>({points:[],closed:true}));
+    // Record the fitted chest wall before tissue can hang over the tape.
+    const measured = levels.map((y,i)=>circumference(base,y,scale,guides[i]));
+    const target=values.bust;
     let support=base;
-    if (fit) {
+    if (paired && Math.abs(target-measured[0])>=.005) {
       const original=base.slice();
       if (target>measured[0]) support=original;
       if (fitBust(base,original,scale,levels,measured[0],target,fixed)) limited=true;
