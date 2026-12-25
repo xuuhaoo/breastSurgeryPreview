@@ -359,6 +359,27 @@ function createGeometryEditor(meta) {
     return result;
   }
 
+  // Both the tape fit and the implant transfer can stretch the lower
+  // arc. Each edge carries its rest limit and the mobility of its ends.
+  function relaxStretch(vertices,edges,passes) {
+    for (let pass=0; pass<passes; pass++) {
+      let changed=false;
+      for (const [a,b,max,u,v] of edges) {
+        const x=vertices[a]-vertices[b], y=vertices[a+1]-vertices[b+1], z=vertices[a+2]-vertices[b+2];
+        const d2=x*x+y*y+z*z;
+        if (d2<=max*max) continue;
+        const rate=.45*(1-max/Math.sqrt(d2));
+        if (rate>.0005) changed=true;
+        for (let axis=0; axis<3; axis++) {
+          const move=rate*(axis===0 ? x : axis===1 ? y : z);
+          vertices[a+axis]-=u*move;
+          vertices[b+axis]+=v*move;
+        }
+      }
+      if (!changed) break;
+    }
+  }
+
   // Fit the absolute upper tape using both front patches together while
   // preserving the already fitted underbust section.
   function fitBust(vertices, original, scale, levels, target, values, fit, fixed) {
@@ -600,23 +621,7 @@ function createGeometryEditor(meta) {
         }
       }
       stand();
-      // Redistribute excess stretch before the final face-orientation check.
-      for (let pass=0; pass<24; pass++) {
-        let changed=false;
-        for (const [a,b,max,u,v] of edges) {
-          const x=vertices[a]-vertices[b], y=vertices[a+1]-vertices[b+1], z=vertices[a+2]-vertices[b+2];
-          const d2=x*x+y*y+z*z;
-          if (d2<=max*max) continue;
-          const rate=.45*(1-max/Math.sqrt(d2));
-          if (rate>.0005) changed=true;
-          for (let axis=0; axis<3; axis++) {
-            const move=rate*(axis===0 ? x : axis===1 ? y : z);
-            vertices[a+axis]-=u*move;
-            vertices[b+axis]+=v*move;
-          }
-        }
-        if (!changed) break;
-      }
+      relaxStretch(vertices,edges,24);
     }
 
     // Bracket the target using the settled mesh. Start every trial from
@@ -738,7 +743,8 @@ function createGeometryEditor(meta) {
         retroFat:values[key+'retroFat'], fascia:values[key+'fascia'], muscle:values[key+'muscle']};
     }
     return {sign, inner, outer, cy, under, yaw, ends, projected, sites, thickness, layers,
-            auto,nipple,depth,support,tissueThickness,center:[x*scale,cy*scale], width:width*scale*100,
+            auto,nipple,depth,support,tissueThickness,shallow:1-smooth((depth-10)/20),
+            center:[x*scale,cy*scale], width:width*scale*100,
             estimated:target==null};
   }
 
@@ -748,7 +754,7 @@ function createGeometryEditor(meta) {
     const block=atlas.lookup[code];
     if (!block) throw Error('型号缺少对应的 FEBio 数据，请核对目录版本');
     const {shape,drop,width,height,projection,exponent}=atlas.profiles[block];
-    const {tissueThickness}=region;
+    const {tissueThickness,shallow}=region;
     // A local reading overrides the nominal layer. Each response pairs
     // the same material under gravity alone and under implant contact.
     function response(thickness) {
@@ -757,7 +763,6 @@ function createGeometryEditor(meta) {
         insertion:displacementField(block,d,region.support)};
     }
     const nominal=response(tissueThickness);
-    const shallow=1-smooth((region.depth-10)/20);
     const [ids, weights, neighbors] = patches[side];
     const {sign,inner,outer,cy,under,yaw} = region;
     const cx = (inner+outer)/2;
@@ -964,16 +969,23 @@ function createGeometryEditor(meta) {
     const load=region.layers.lower.effective===tissueThickness ? nominal : response(region.layers.lower.effective);
     const lowerMotion=sampleField(load.insertion,0,-.30*height);
     const sag=clamp(.18*projection-1.30*lowerMotion[1],0,.43*span*mm)/mm;
+    // Leave a longer transition at the wall if the contour already hangs
+    // below the fold. Transfer more of the load to the mobile front.
+    const deep=smooth((region.depth-45)/30);
+    // The anatomic profile already puts the thickest point lower.
+    const freeRoll=shape==='round' ? 1.2 : .7;
     for (let i=0;i<ids.length;i++) {
       const p=3*ids[i];
       if (fixed.has(p) || sign*start[3*i]<.002) continue;
       const t=(support[p+1]-under)/span;
-      if (t<=0 || t>=1) continue;
+      if (t<=0 || t>=1+.08*shallow) continue;
       const u=(sign*support[p]-cx)/half-.10;
-      const area=smooth((1.35-Math.abs(u))/.55)*smooth((weights[i]-.25)/.5)*Math.exp(-1.5*u*u);
-      const free=smooth((t-.10)/.40)*smooth((1-t)/.61);
+      const area=smooth((1.35-Math.abs(u))/.55)*smooth((weights[i]-.25)/.5)*Math.exp(-(1.5+.35*shallow)*u*u);
+      const free=smooth((t-.10*deep)/(.35+.05*deep))*smooth((1+.08*shallow-t)/(.61+.045*shallow));
       const prior=smooth((support[p+1]-start[3*i+1])/(.39*span));
-      vertices[p+1]-=sag*area*free*(1-.65*prior);
+      const forward=vertices[p+2]*scale-wall;
+      const roll=1+shallow*(freeRoll*smooth(forward/.034)-.65);
+      vertices[p+1]-=sag*area*free*(1-.65*prior)*roll;
     }
     // Restore part of the cover compressed by the lower roll, with a
     // single rounded envelope spanning both sides of the fitted crest.
@@ -987,33 +999,20 @@ function createGeometryEditor(meta) {
         const v=(h-span*scale*.86)/(.0005*height);
         const drape=smooth((1.38-Math.abs(u))/.94)*smooth((h-.002)/.034)
           *smooth((1.14-v)/.76)*smooth(weights[i]/.6);
-        vertices[p+2]+=shallow*drape*(.11+.055*smooth(-v/.37))*projection/mm;
+        vertices[p+2]+=shallow*drape*(.11+.087*smooth(-v/.47))*projection/mm;
       }
-      // Spread excessive stretch over mobile material rows before the
-      // orientation guard. Avoid losing the crest to a single long edge.
-      for (let pass=0; pass<18; pass++) {
-        let changed=false;
-        for (let i=0;i<ids.length;i++) for (const j of neighbors[i]) {
-          if (j<=i || !(mobility[i]+mobility[j])) continue;
-          const a=3*i, b=3*j,p=3*ids[i], q=3*ids[j];
-          const x=vertices[p]-vertices[q], y=vertices[p+1]-vertices[q+1], z=vertices[p+2]-vertices[q+2];
-          const len=x*x+y*y+z*z;
-          const rest=(start[a]-start[b])**2+(start[a+1]-start[b+1])**2+(start[a+2]-start[b+2])**2;
-          if (len<=1.81**2*rest) continue;
-          const f=.46*(1-1.81*Math.sqrt(rest/len));
-          if (f>.0005) changed=true;
-          for (let axis=0;axis<3;axis++) {
-            const correction=f*(axis===0?x:axis===1?y:z);
-            vertices[p+axis]-=mobility[i]*correction;
-            vertices[q+axis]+=mobility[j]*correction;
-          }
-        }
-        if (!changed) break;
+      const edges=[];
+      for (let i=0;i<ids.length;i++) for (const j of neighbors[i]) {
+        if (j<=i || !(mobility[i]+mobility[j])) continue;
+        const a=3*i, b=3*j;
+        const rest=Math.hypot(start[a]-start[b],start[a+1]-start[b+1],start[a+2]-start[b+2]);
+        edges.push([3*ids[i],3*ids[j],1.81*rest,mobility[i],mobility[j]]);
       }
+      relaxStretch(vertices,edges,18);
     }
   }
 
-  function placeImplant(preview, base, side, {implant:model, layers, sign, width:baseWidth}, scale, fixed) {
+  function placeImplant(preview, base, side, {implant:model, layers, sign, width:baseWidth, shallow}, scale, fixed) {
     const depth=model.projection/1000;
     const broad=smooth((layers.upper.effective-15)/30);
     const cos=Math.cos(model.yaw), sin=Math.sin(model.yaw);
@@ -1034,6 +1033,38 @@ function createGeometryEditor(meta) {
       const p=3*id;
       rest[p]=base[p]; rest[p+1]=base[p+1]; rest[p+2]=base[p+2];
     }
+    // Limit only the downward roll next to fixed tape vertices. The
+    // signed area projected onto a rest triangle is linear in height.
+    // Give back the minimum height needed before the full shape guard.
+    if (shallow) {
+      const faces=patchFaces.get(patches[side]);
+      for (let pass=0;pass<4;pass++) {
+        let changed=false;
+        for (let i=0;i<faces.length;i+=3) {
+          const p=faces[i],q=faces[i+1],r=faces[i+2];
+          if (preview[p+1]>=rest[p+1] && preview[q+1]>=rest[q+1] && preview[r+1]>=rest[r+1]) continue;
+          const a=rest[q]-rest[p],b=rest[q+1]-rest[p+1],c=rest[q+2]-rest[p+2];
+          const d=rest[r]-rest[p],e=rest[r+1]-rest[p+1],f=rest[r+2]-rest[p+2];
+          const nx=b*f-c*e,ny=c*d-a*f,nz=a*e-b*d;
+          const x=preview[q]-preview[p],y=preview[q+1]-preview[p+1],z=preview[q+2]-preview[p+2];
+          const u=preview[r]-preview[p],v=preview[r+1]-preview[p+1],w=preview[r+2]-preview[p+2];
+          const dy=nx*w-nz*u,dv=nz*x-nx*z;
+          const need=.28*(nx*nx+ny*ny+nz*nz)-(dy*y+dv*v+ny*(z*u-x*w));
+          if (need<=0) continue;
+          const gp=preview[p+1]<rest[p+1] ? Math.max(0,-dy-dv) : 0;
+          const gq=preview[q+1]<rest[q+1] ? Math.max(0,dy) : 0;
+          const gr=preview[r+1]<rest[r+1] ? Math.max(0,dv) : 0;
+          const divisor=gp*gp+gq*gq+gr*gr;
+          if (!divisor) continue;
+          const rate=need/divisor;
+          if (gp) preview[p+1]=Math.min(rest[p+1],preview[p+1]+rate*gp);
+          if (gq) preview[q+1]=Math.min(rest[q+1],preview[q+1]+rate*gq);
+          if (gr) preview[r+1]=Math.min(rest[r+1],preview[r+1]+rate*gr);
+          changed=true;
+        }
+        if (!changed) break;
+      }
+    }
     const initialLimit=limitEdits(preview,rest);
     let before, limited=false, checked=false;
     // Mesh density jumps at the upper outer pole. Weight each sample by
@@ -1053,6 +1084,9 @@ function createGeometryEditor(meta) {
         blend[i]=smooth((1.72+.32*broad-r)/.53)*smooth(weights[i]/.32)
           *smooth((sign*u+.89)/.5)*smooth((v+1)/.5)
           *Math.max(lateral[i]*1.2,(.39+.61*smooth((v+.52)/.64))*(1-broad*(1-smooth((v+.15)/.6))*.75));
+        const lower=shallow*smooth((-v-.22)/.58)*smooth((1.38-Math.abs(u))/.56)
+          *smooth((local[p+2]+.007)/.033)*smooth(weights[i]/.57);
+        blend[i]=Math.max(blend[i],1.1*lower);
       }
 
       const normal=new Float32Array(size), correction=new Float32Array(n), area=new Float32Array(n);
@@ -1080,7 +1114,11 @@ function createGeometryEditor(meta) {
         for (let i=0;i<n;i++) {
           if (!blend[i]) continue;
           const p=3*ids[i],nx=normal[p],ny=normal[p+1],nz=normal[p+2];
-          const radius2=((.045+.008*broad+.015*lateral[i])/scale)**2;
+          const roll=shallow*smooth((-local[p+1]*2000/model.height-.20)/.56);
+          const flank=shallow*smooth((2000*sign*local[p]/model.width-.25)/.46);
+          const radius2=((.045+.008*broad+.015*lateral[i]+.006*flank)/scale)**2;
+          const weight=.4-.08*(broad+lateral[i]);
+          const curvature=weight+roll*(.53-weight);
           let mass=0, sum=0;
           for (let j=0;j<n;j++) {
             const q=3*ids[j];
@@ -1094,7 +1132,7 @@ function createGeometryEditor(meta) {
             // smooth convex profile while reducing abrupt changes of slope.
             const dp=nx*x+ny*y+nz*z,dq=normal[q]*x+normal[q+1]*y+normal[q+2]*z;
             mass+=w;
-            sum+=w*(dp+(dq-dp)*(.4-.08*broad-.08*lateral[i]));
+            sum+=w*(dp+(dq-dp)*curvature);
           }
           correction[i]=mass?blend[i]*.85*sum/mass:0;
         }
@@ -1204,7 +1242,11 @@ function createGeometryEditor(meta) {
         if (fixed.has(p)) continue;
         const axilla=smooth((2000*local[p+1]/model.height-.5)/.4);
         const gain=smooth((sign*preview[p]-.002)/.021)*smooth(weights[i]/(.08+.12*axilla));
-        const amount=gain*lift[i]/scale;
+        const medial=shallow*smooth((.046-sign*base[p]*scale)/.028);
+        // Let the correction die away outside the inner rim. Otherwise
+        // spreading the gap over a large disc leaves a vertical seam.
+        const radius=medial ? 2000*Math.hypot(local[p]/model.width,local[p+1]/model.height) : 0;
+        const amount=gain*(1-.92*medial*smooth((radius-.97)/.33))*lift[i]/scale;
         // Follow the slope of the dome near the rim. A purely axial
         // correction drags the medial skin away from the inner edge.
         const outward=.75*clamp(2000*local[p]/model.width,-1,1);
@@ -1410,9 +1452,21 @@ function createGeometryEditor(meta) {
         // offsets follow the material face without redefining tape height.
         const [cx,cy]=region.center;
         const [dx,dy]=crest(preview,patches[side][0],fit[side],scale*1000,...region.auto,1);
-        previewPeak+=(dy-region.auto[1])/(2000*scale);
+        const x=cx+region.sign*dx/1000;
+        let y=cy+dy/1000;
+        // For a shallow base the original crest may be far below the
+        // loaded apex. Refine its height on the actual sagittal surface.
+        if (region.shallow && !model.outOfBounds) {
+          const step=.12*model.height/1000;
+          const at=h=>surfaceZ(frontContour(preview,h/scale,region.sign),x/scale);
+          const low=at(y-step), high=at(y+step), mid=at(y);
+          const curvature=2*mid-low-high;
+          if (Number.isFinite(curvature) && curvature>.0001)
+            y+=region.shallow*step*clamp((high-low)/(2*curvature),-1,1);
+        }
+        previewPeak+=(y-cy-region.auto[1]/1000)/(2*scale);
         if (values[side+'_nippleX']==null && values[side+'_nippleY']==null)
-          region.previewNipple=[cx+region.sign*dx/1000,cy+dy/1000];
+          region.previewNipple=[x,y];
       }
       after = [circumference(preview,previewPeak,scale),measured[1]];
     }

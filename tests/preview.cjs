@@ -10,6 +10,8 @@ const cases=[
   ['drop',100,80,'水滴','334-1203'],
   ['round',100,80,'圆润','ERSD-300Q'],
   ['shallow',85,80,'锥形','ERSC-440Q'],
+  ['full',85,80,'原形','ERSF-500Q'],
+  ['default',null,null,'原形','ERSF-500Q'],
   ['wide',90,70,'原形','ERSF-500Q'],
   ['large',120,90,'水滴','ERSC-440Q'],
   ['mixed',100,80,'圆润','ERSF-500Q','334-1203'],
@@ -20,8 +22,7 @@ async function check([name,bust,under,preset,left,right=left]) {
   // Use the editor's actual preset and rendering path, including gravity,
   // contact, subdivision, lighting and shadow passes.
   state=structuredClone(initial);
-  state.values.bust=bust;
-  state.values.under=under;
+  if (bust!=null) Object.assign(state.values,{bust,under});
   if (name==='pca') state.values.left_shapeDetail=state.values.right_shapeDetail=0;
   state.refs=left ? {left,right} : {};
   step='before'; preop='shape'; side='both'; showShapeGuides=false;
@@ -151,6 +152,36 @@ function sheet() {
     page.on('pageerror',error=>failures.push(error.message));
     await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
     await page.waitForSelector('#status.ready');
+    // Exercise the same-series fallback with and without a one-sided
+    // coverage conflict. Trials must leave measurements and history alone.
+    for (const single of [false,true]) {
+      const initialPlan=await page.evaluate(single=>{
+        state=structuredClone(initial);
+        Object.assign(state.values,{bust:85,under:80});
+        if (single) {
+          state.coverageModes.left='total';
+          for (const site of Object.keys(sites)) state.values['left_'+site+'_total']=200;
+        }
+        state.refs={left:'ERSF-625Q',right:'ERSF-625Q'};
+        refresh();
+        goToStep('implant');
+        return {values:state.values,count:past.length};
+      },single);
+      const change=page.locator('#implantLimit .change-implant');
+      await change.waitFor();
+      assert.equal(await change.innerText(),(single?'右侧':'双侧')+'换为 550 cc 并透视');
+      assert.equal(await page.evaluate(()=>past.length),initialPlan.count);
+      await change.click();
+      const edited=await page.evaluate(()=>({
+        values:state.values,refs:state.refs,xray,count:past.length,
+        blocked:['left','right'].map(side=>!!anatomy[side].implant.outOfBounds)
+      }));
+      assert.deepEqual(edited,{...initialPlan,refs:{left:single?'ERSF-625Q':'ERSF-550Q',right:'ERSF-550Q'},
+        count:initialPlan.count+1,xray:true,blocked:[single,false]});
+      await page.locator('#undo').click();
+      assert.deepEqual(await page.evaluate(()=>state.refs),{left:'ERSF-625Q',right:'ERSF-625Q'});
+      if (await page.evaluate(()=>xray)) await page.locator('#xray').click();
+    }
     for(const row of cases){
       const result=await page.evaluate(check,row);
       console.log(JSON.stringify(result));
@@ -158,9 +189,10 @@ function sheet() {
       // A concave inframammary fold turns faster than the outer envelope.
       // These are graphical regression limits, not anatomical norms.
       const {outer,hollow,fold}=result.peaks;
+      const [bust,under]=row[1]==null ? [96.9,76.9] : row.slice(1,3);
       if (result.count<10000 || result.faces<=659040 || result.dihedral>20 ||
           outer.turn>15 || hollow.turn>20 || fold.turn>30 ||
-          result.measured[0]!==row[1] || result.measured[1]!==row[2]) failures.push(result);
+          result.measured[0]!==bust || result.measured[1]!==under) failures.push(result);
     }
   } finally {
     await browser.close();

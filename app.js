@@ -257,33 +257,52 @@ function showImplantLimit(el) {
       .sort((a,b)=>b[1]-a[1]);
     const hint=document.createElement('span');
     hint.className='fit-option';
-    const conflict=affected.some(s=>anatomy[s].implant.coverageConflict);
-    const reason=conflict?'按已填的分区厚度，模型无法包住假体。':'假体超出模型可包覆范围。';
+    const conflict=affected.filter(s=>anatomy[s].implant.coverageConflict);
+    let reason='假体超出模型可包覆范围。';
+    if (conflict.length) {
+      const area=conflict.length===affected.length?'':conflict[0]==='left'?'左侧':'右侧';
+      reason='按'+area+'已填的分区厚度，模型无法包住假体。';
+    }
     const result=document.createElement('span');
     result.textContent='正在试算同系列更小的规格…';
     hint.append(name+'透视已隐藏。'+reason,result);
     el.append(hint);
+    // Prefer a single size for a linked pair. If none fits both,
+    // keep the first verified option for the side that can be shown.
+    let partial;
     function probe() {
       if (!result.isConnected) return;
       if (dragUntil) return requestAnimationFrame(probe);
-      const row=narrower.shift();
-      if (!row) {
+      let row=narrower.shift(), targets=affected;
+      if (row) {
+        const refs={...state.refs};
+        for (const s of affected) refs[s]=row[0];
+        const trial=evaluate({...state,refs}).anatomy;
+        const fits=affected.filter(s=>!trial[s].implant.outOfBounds);
+        if (fits.length<affected.length) {
+          if (fits.length && !partial) partial={row,targets:fits};
+          return requestAnimationFrame(probe);
+        }
+      } else if (partial) {
+        ({row,targets}=partial);
+      } else {
         result.textContent='同系列没有通过检查的更小规格。可试底宽更小的系列，或回到「术前调整」核对基底宽和覆盖厚度的单位。';
         return;
       }
-      const refs={...state.refs};
-      for (const s of affected) refs[s]=row[0];
-      const trial=evaluate({...state,refs}).anatomy;
-      if (affected.some(s=>trial[s].implant.outOfBounds)) return requestAnimationFrame(probe);
-      const changes=['底宽','高度','凸度'].map((label,i)=>label+' '+spec[i+2]+' → '+row[i+2]);
-      result.textContent='同系列 '+row[0]+' 可显示。'+changes.join('，')+' mm。';
+      const single=targets.length<affected.length;
+      const label=single ? (targets[0]==='left'?'左侧':'右侧') : name;
+      const changes=['底宽','高度','凸度'].map((dim,i)=>dim+' '+spec[i+2]+' → '+row[i+2]);
+      const option=single ? '同系列未找到双侧都能显示的规格。'+row[0]+' 仅'+label+'可显示。'
+        : '同系列 '+row[0]+' 可显示。';
+      result.textContent=option+changes.join('，')+' mm。';
       const change=document.createElement('button');
       change.className='change-implant';
-      change.textContent=name+'换为 '+row[1]+' cc 并透视';
+      change.textContent=label+'换为 '+row[1]+' cc 并透视';
       change.onclick=()=>{
         edit(()=>{
-          for (const s of affected) state.refs[s]=row[0];
-          if (step==='result' && !affected.includes(inspectionSide)) inspectionSide=affected[0];
+          for (const s of targets) state.refs[s]=row[0];
+          if (step==='result' && !targets.includes(inspectionSide)) inspectionSide=targets[0];
+          if (step==='implant' && side!=='both' && !targets.includes(side)) side=targets[0];
         });
         if (!xray) $('xray').click();
       };
@@ -767,6 +786,19 @@ function contactShade(geometry, target) {
         occlusion+=receiver*emitter*(1-d/(radius*radius))**2/((d+.000075)**2);
     }
     target[i/3]=1/(1+.85*occlusion*shadeArea/Math.PI);
+  }
+  // The sparse area samples miss the floor of narrow concavities. An
+  // adjacent edge rising above the tangent gives a local horizon, even
+  // when the facing wall is almost parallel to the incident ray.
+  for (let i=0;i<meta.edges.length;i+=2) {
+    const a=meta.edges[i], b=meta.edges[i+1], j=3*a, k=3*b;
+    const x=p[k]-p[j], y=p[k+1]-p[j+1], z=p[k+2]-p[j+2];
+    const d=x*x+y*y+z*z;
+    if (!d || d>.034**2) continue;
+    const u=x*n[j]+y*n[j+1]+z*n[j+2];
+    const v=-x*n[k]-y*n[k+1]-z*n[k+2];
+    if (u>0) target[a]=Math.min(target[a],1-1.18*Math.max(0,u*u/d-.18));
+    if (v>0) target[b]=Math.min(target[b],1-1.18*Math.max(0,v*v/d-.18));
   }
 }
 

@@ -302,6 +302,7 @@ test('已知覆盖厚度无法容纳时只隐藏该侧透视，另一侧不受�
   const a=evaluate({...settings,refs:{right:'ERSD-300Q'}});
   const b=evaluate({...settings,refs:{left:'ERSC-440Q',right:'ERSD-300Q'}});
   assert.equal(b.anatomy.left.implant.outOfBounds,true);
+  assert.equal(b.anatomy.left.implant.coverageConflict,true);
   assert.ok(!b.anatomy.right.implant.outOfBounds);
   assert.deepEqual(a.anatomy.right.implant,b.anatomy.right.implant);
   const v=new Float32Array(a.buffer), w=new Float32Array(b.buffer);
@@ -439,6 +440,67 @@ test('小围差不再出现第二个上胸隆起，覆盖较厚时形状差异�
       differences.push(upper[0]-upper[1]);
     }
     assert.ok(differences[2]<.85*Math.min(differences[0],differences[1]));
+  }
+});
+
+// Intersect a vertical ray with the downward-facing skin. This checks
+// the underside independently of the shading, guides and nipple decals.
+test('植入后下缘形成双侧圆弧，最低点位于下围附着处前方', () => {
+  function below(v,x,z,under) {
+    let bottom=Infinity;
+    for (let i=0;i<meta.indices.length;i+=3) {
+      const a=3*meta.indices[i], b=3*meta.indices[i+1], c=3*meta.indices[i+2];
+      if (Math.abs(v[a+1]-under)>.15) continue;
+      const dx=x-v[a], dz=z-v[a+2];
+      const ux=v[b]-v[a], uz=v[b+2]-v[a+2], vx=v[c]-v[a], vz=v[c+2]-v[a+2];
+      const det=ux*vz-uz*vx;
+      if (det<=0) continue;
+      const u=(dx*vz-dz*vx)/det, w=(ux*dz-uz*dx)/det;
+      if (u<0 || w<0 || u+w>1) continue;
+      bottom=Math.min(bottom,(1-u-w)*v[a+1]+u*v[b+1]+w*v[c+1]);
+    }
+    assert.ok(Number.isFinite(bottom));
+    return (bottom-under)*1000;
+  }
+  const refs={left:'ERSF-500Q',right:'ERSF-500Q'};
+  for (const dims of [{},{bust:90,under:70},{bust:100,under:80},{bust:85,under:80}]) {
+    const values={...curve,...dims}, pre=evaluate({values}), result=evaluate({values,refs});
+    assert.deepEqual(result.guides[1],pre.guides[1]);
+    assert.deepEqual(result.measurements[0],pre.measurements[0]);
+    assert.equal(result.measurements[1][1],pre.measurements[0][1]);
+    assert.ok(Buffer.from(result.buffer,12*meta.vertices).equals(Buffer.from(pre.buffer)));
+    const v=new Float32Array(result.buffer,0,3*meta.vertices);
+    for (const {center:[cx],sign,under,implant,previewNipple} of Object.values(result.anatomy)) {
+      assert.ok(!implant.outOfBounds);
+      const height=(u,d)=>below(v,cx+sign*(12+u)/1000,implant.z+d/1000,under);
+      const low=height(0,32);
+      assert.ok(height(-40,32)>low+6 && height(40,32)>low+6);
+      if (dims.bust===85) {
+        // A shallow envelope must retain the curve above and below
+        // its apex even when several triangles share a fixed edge.
+        const z=dy=>frontAt(v,cx+sign*.006,under+dy/1000)-implant.z;
+        assert.ok(low<7 && z(30)>.060 && z(90)>.065);
+        const [x,y]=previewNipple;
+        for (const h of [-.02,.02]) assert.ok(frontAt(v,x,y)>frontAt(v,x,y+h));
+      } else {
+        assert.ok(low<0 && height(0,6)>low+1.5 && height(0,60)>low+4);
+      }
+    }
+  }
+});
+
+test('对侧换成超大规格不改变本侧的体表或透视可见性', () => {
+  const values={...curve,bust:85,under:80};
+  for (const side of ['left','right']) {
+    const other=side==='left'?'right':'left';
+    const single=evaluate({values,refs:{[side]:'ERSF-500Q'}});
+    const pair=evaluate({values,refs:{[side]:'ERSF-500Q',[other]:'ERSC-725Q'}});
+    assert.equal(pair.anatomy[other].implant.outOfBounds,true);
+    assert.ok(!pair.anatomy[side].implant.outOfBounds);
+    const v=new Float32Array(single.buffer), w=new Float32Array(pair.buffer);
+    for (const id of meta.patches[side][0]) {
+      for (let k=3*id;k<3*id+3;k++) assert.equal(v[k],w[k]);
+    }
   }
 });
 
