@@ -9,6 +9,7 @@ const {gunzipSync} = require('node:zlib');
 const load = (file, key) => runInNewContext(readFileSync(join(__dirname, '..', file), 'utf8')+'\n'+key);
 const meta = JSON.parse(gunzipSync(Buffer.from(load('assets/body.js', 'bodyArchive'), 'base64')));
 meta.catalog = load('assets/catalog.js', 'implantCatalog');
+meta.shape = load('assets/shape.js', 'shapeModel');
 meta.febio = JSON.parse(gunzipSync(Buffer.from(load('assets/febio.js', 'febioArchive'), 'base64')));
 const {createGeometryEditor,implantSection,implantProfile} = load('geometry.js', '({createGeometryEditor,implantSection,implantProfile})');
 const evaluate = createGeometryEditor(meta);
@@ -138,6 +139,94 @@ function frontAt(v,x,y) {
   assert.ok(Number.isFinite(z));
   return z;
 }
+
+test('形态归零后恢复原方案，改变形态时植入预览保留术前网格', () => {
+  const values={...curve,bust:100,under:80,left_projection:5}, refs={left:'ERSD-300Q'};
+  const original=Buffer.from(evaluate({values,refs}).buffer);
+  const edited={...values,left_poleBalance:55,left_roundness:40,right_lateralBias:-45,right_lowerLength:60};
+  const base=Buffer.from(evaluate({values:edited}).buffer);
+  const {buffer,anatomy}=evaluate({values:edited,refs});
+  assert.ok(!anatomy.left.implant.outOfBounds);
+  assert.equal(buffer.byteLength,2*base.length);
+  assert.ok(Buffer.from(buffer,base.length).equals(base));
+  assert.ok(!Buffer.from(buffer,0,base.length).equals(base));
+  assert.ok(!original.subarray(base.length).equals(base));
+
+  const reset={...values,left_poleBalance:0,left_roundness:0,right_lateralBias:0,right_lowerLength:0,
+    left_shapeDetail:0,right_shapeDetail:100};
+  assert.ok(Buffer.from(evaluate({values:reset,refs}).buffer).equals(original));
+});
+
+test('固定上下围时四个形态参数分别改变上下极、圆润度、内外侧与下缘', () => {
+  const values={...curve,bust:100,under:80};
+  const ref=evaluate({values}), original=new Float32Array(ref.buffer);
+  const [x,y]=ref.anatomy.left.nipple, fold=ref.guides[1].points[0][1];
+  // An extended lower pole can hang across the tape. Check the actual
+  // chest-wall edges at the fold independently of that extra surface.
+  const [a,b]=meta.torsoEdges, fixed=new Set();
+  assert.ok(Math.abs(section(ref.buffer,fold).perimeter-80)<.05);
+  for (let i=0;i<a.length;i++) {
+    const p=3*a[i],q=3*b[i];
+    if ((original[p+1]>=fold)===(original[q+1]>=fold)) continue;
+    fixed.add(p); fixed.add(q);
+  }
+  // Keep the same sampling locations across edits, even if the marker moves.
+  for (const [key,profile] of [
+    ['poleBalance',z=>z(0,.035)-z(0,-.035)],
+    ['roundness',z=>(z(.035,0)+z(-.035,0)+z(0,.035)+z(0,-.035))/4-z(0,0)],
+    ['lateralBias',z=>z(.035,0)-z(-.035,0)],
+    ['lowerLength',z=>z(0,-.05)]
+  ]) {
+    const [low,high]=[-80,80].map(amount=>{
+      const {buffer,guides,measurements}=evaluate({values:{...values,['left_'+key]:amount}});
+      assert.deepEqual([...measurements[0]],[100,80]);
+      const {perimeter}=section(buffer,guides[0].points[0][1]);
+      assert.ok(Math.abs(perimeter-100)<.05,key+' '+amount+' 上围 '+perimeter);
+      assert.deepEqual(guides[1],ref.guides[1]);
+      const v=new Float32Array(buffer);
+      for (const p of fixed) assert.deepEqual(v.subarray(p,p+3),original.subarray(p,p+3));
+      return profile((dx,dy)=>frontAt(v,x+dx,y+dy));
+    });
+    assert.ok(high-low>.001,key+' 轮廓变化 '+(high-low)*1000+' mm');
+  }
+});
+
+test('形态参数同时到达极值时仍能拟合 5 cm 围差', () => {
+  for (const under of [70,80,90]) for (const roundness of [-100,100]) {
+    const bust=under+5, values={...curve,bust,under};
+    for (const s of ['left','right']) {
+      values[s+'_poleBalance']=-100;
+      values[s+'_lateralBias']=-100;
+      values[s+'_lowerLength']=100;
+      values[s+'_roundness']=roundness;
+    }
+    const {buffer,guides,measurements}=evaluate({values});
+    assert.deepEqual([...measurements[0]],[bust,under]);
+    assert.ok(Math.abs(section(buffer,guides[0].points[0][1]).perimeter-bust)<.05);
+  }
+});
+
+test('未输入围度时单侧形态与隐式细化只影响该侧，默认细化为 100%', () => {
+  const original=new Float32Array(evaluate({values:curve}).buffer);
+  for (const side of ['left','right']) {
+    const values={...curve,[side+'_roundness']:75,[side+'_poleBalance']:-60};
+    const full=new Float32Array(evaluate({values}).buffer);
+    const coarse=new Float32Array(evaluate({values:{...values,[side+'_shapeDetail']:0}}).buffer);
+    assert.ok(Buffer.from(evaluate({values:{...values,[side+'_shapeDetail']:100}}).buffer).equals(Buffer.from(full.buffer)));
+    const patch=new Set(meta.patches[side][0]);
+    let correction=0,change=0;
+    for (let i=0;i<full.length;i++) {
+      if (patch.has(Math.floor(i/3))) {
+        change=Math.max(change,Math.abs(coarse[i]-original[i]));
+        correction=Math.max(correction,Math.abs(full[i]-coarse[i]));
+      } else {
+        assert.equal(coarse[i],original[i]);
+        assert.equal(full[i],original[i]);
+      }
+    }
+    assert.ok(change>.001 && correction>.00001,side+' 主形态或细化未生效');
+  }
+});
 
 test('乳头参考位置有柔和弧顶，下极比等距的上极更饱满', () => {
   for (const [bust,under] of [[100,80],[120,90]]) {

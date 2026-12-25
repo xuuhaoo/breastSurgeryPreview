@@ -591,11 +591,27 @@ function prepareSurface(mask) {
       carry-=shadeArea;
     }
   }
-  for (let level=0;level<2;level++) {
-    const edges=new Uint32Array(faces.length*2), lookup=new Map();
-    const triangles=new Uint32Array(faces.length*4);
-    const degree=new Uint16Array(count);
+  for (let level=0;level<3;level++) {
+    // The third pass splits only edges with both ends on the chest.
+    // A transition face then has exactly one split edge, shared by both
+    // incident triangles. Keep its outer vertices on the two-pass surface.
+    const local=level===2;
+    let splits=faces.length;
+    if (local) {
+      splits=0;
+      for (let i=0;i<faces.length;i+=3) {
+        const n=+(mask[faces[i]]>0)+(mask[faces[i+1]]>0)+(mask[faces[i+2]]>0);
+        splits+=n*(n-1)/2;
+      }
+    }
+    const edges=new Uint32Array(splits*2), lookup=new Map();
+    const triangles=new Uint32Array(faces.length+3*splits);
+    const degree=new Uint16Array(count), fixed=new Uint8Array(count);
     function midpoint(a,b,c) {
+      if (local && (!mask[a] || !mask[b])) {
+        fixed[a]=fixed[b]=1;
+        return 0;
+      }
       const key=Math.min(a,b)*count+Math.max(a,b);
       let index=lookup.get(key);
       if (index===undefined) {
@@ -609,13 +625,22 @@ function prepareSurface(mask) {
       } else edges[4*index+3]=c;
       return count+index;
     }
+    let j=0;
     for (let i=0;i<faces.length;i+=3) {
       const a=faces[i], b=faces[i+1], c=faces[i+2];
       const d=midpoint(a,b,c), e=midpoint(b,c,a), f=midpoint(c,a,b);
-      triangles.set([a,d,f, d,b,e, f,e,c, d,e,f],4*i);
+      if (d && e && f) {
+        triangles.set([a,d,f, d,b,e, f,e,c, d,e,f],j);
+        j+=12;
+      } else if (d || e || f) {
+        triangles.set(d ? [a,d,c, d,b,c] : e ? [b,e,a, e,c,a] : [c,f,b, f,a,b],j);
+        j+=6;
+      } else {
+        triangles[j++]=a; triangles[j++]=b; triangles[j++]=c;
+      }
     }
-    if (lookup.size*4!==edges.length) throw Error('模型表面未闭合');
-    const beta=Float32Array.from(degree,n=>(5/8-(3/8+Math.cos(2*Math.PI/n)/4)**2)/n);
+    if (lookup.size*4!==edges.length || j!==triangles.length) throw Error('模型表面未闭合');
+    const beta=Float32Array.from(degree,(n,i)=>!n || fixed[i] ? 0 : (5/8-(3/8+Math.cos(2*Math.PI/n)/4)**2)/n);
     const refinedMask=new Float32Array(count+lookup.size);
     refinedMask.set(mask);
     for (let i=0;i<edges.length;i+=4) refinedMask[count+i/4]=.5*(mask[edges[i]]+mask[edges[i+1]]);
@@ -627,14 +652,27 @@ function prepareSurface(mask) {
   }
   // Soft areas are evaluated in physical space. A fixed number of graph
   // steps produces bands where the input mesh stretches unevenly.
-  const ids=[], blend=[], samples=[];
-  for (let i=0;i<count;i++) {
-    if (mask[i]<=0) continue;
-    ids.push(i*3);
-    const t=Math.min(1,mask[i]*4);
-    blend.push(t*t*(3-2*t));
+  // Feather lighting one ring beyond the motion mask. The sternum has
+  // almost zero mobility but belongs to both adjacent lighting gradients.
+  const light=new Float32Array(refinement[1].count);
+  light.set(mask.subarray(0,meta.vertices));
+  for (let j=0;j<meta.edges.length;j+=2) {
+    const a=meta.edges[j], b=meta.edges[j+1];
+    light[a]=Math.max(light[a],.85*mask[b]);
+    light[b]=Math.max(light[b],.85*mask[a]);
   }
-  for (let i=0;i<refinement[0].count;i++) if (mask[i]>0) samples.push(3*i);
+  let index=meta.vertices;
+  for (const {edges} of refinement.slice(0,2)) {
+    for (let j=0;j<edges.length;j+=4) light[index++]=.5*(light[edges[j]]+light[edges[j+1]]);
+  }
+  const ids=[], blend=[], samples=[];
+  for (let i=0;i<light.length;i++) {
+    if (light[i]<=0) continue;
+    ids.push(i*3);
+    const t=Math.min(1,light[i]*4);
+    blend.push(t*t*(3-2*t));
+    if (i<refinement[0].count) samples.push(3*i);
+  }
   refinement.at(-1).filter={mask,ids:new Uint32Array(ids),blend:new Float32Array(blend),
     samples:new Uint32Array(samples),areas:new Float32Array(refinement[0].count)};
 }
@@ -683,6 +721,30 @@ function softenNormals(geometry,dragging) {
   for(const a of visible) {
     n[a]=result[a]; n[a+1]=result[a+1]; n[a+2]=result[a+2];
   }
+  if (dragging) return;
+  // Across a tight fold the spatial filter rejects opposing normals.
+  // Blend along connected edges to keep highlights continuous there.
+  const {edges,degree}=refinement[2];
+  for (let pass=0;pass<2;pass++) {
+    for (const a of ids) result[a]=result[a+1]=result[a+2]=0;
+    for (let i=0;i<edges.length;i+=4) {
+      const a=3*edges[i],b=3*edges[i+1];
+      for (let j=0;j<3;j++) {
+        result[a+j]+=n[b+j];
+        result[b+j]+=n[a+j];
+      }
+    }
+    for (const a of ids) {
+      if (!degree[a/3]) continue;
+      for (let j=0;j<3;j++) n[a+j]=.34*n[a+j]+.66*result[a+j]/degree[a/3];
+    }
+  }
+  // Interpolate normals at new vertices with the same Loop stencil.
+  let k=3*refinement[1].count;
+  for (let i=0;i<edges.length;i+=4) {
+    const a=3*edges[i], b=3*edges[i+1], c=3*edges[i+2], d=3*edges[i+3];
+    for (let j=0;j<3;j++) n[k++]=.375*(n[a+j]+n[b+j])+.125*(n[c+j]+n[d+j]);
+  }
 }
 
 // Estimate short-range ambient occlusion with equal-area surface samples.
@@ -710,11 +772,32 @@ function contactShade(geometry, target) {
 
 function buildSurface(view,dragging=false) {
   let p=view.geometry.attributes.position.array, data=view.shading;
-  // Keep both subdivision passes for stable positions and anchors. While
+  // Keep all subdivision passes for stable positions and anchors. While
   // dragging, draw the coarser index with the last contact shading, then
   // rebuild the full surface on release or when input pauses.
   if (!dragging) contactShade(view.geometry,data);
   view.pending=dragging;
+  // Round the junction at the locked underbust row without relaxing away
+  // the fold. One synchronous neighbor pass, capped at 1.6 mm per vertex.
+  const cage=p;
+  p=cage.slice();
+  for (const [ids,weights,neighbors] of Object.values(meta.patches)) {
+    for(let i=0;i<ids.length;i++) {
+      const a=3*ids[i], dy=meta.template[a+1]-meta.under[0]-.005;
+      if (Math.abs(dy)>.09) continue;
+      const w=Math.min(1,weights[i]*3);
+      const rate=.67*w*w*(3-2*w)*Math.exp(-((dy/.031)**2))/neighbors[i].length;
+      let x=0,y=0,z=0;
+      for(const j of neighbors[i]) {
+        const b=3*ids[j];
+        x+=cage[b]-cage[a];
+        y+=cage[b+1]-cage[a+1];
+        z+=cage[b+2]-cage[a+2];
+      }
+      const k=rate/Math.sqrt(1+rate*rate*(x*x+y*y+z*z)/.0016**2);
+      p[a]+=k*x; p[a+1]+=k*y; p[a+2]+=k*z;
+    }
+  }
   for (const {edges,degree,beta,coords,attributes} of refinement) {
     // The same interpolation keeps the shading continuous across new edges.
     for (const [input,output,stride] of [[p,coords,3],[data,attributes,1]]) {
@@ -1113,7 +1196,8 @@ function frame(local) {
     if (!bounds.isEmpty() && key!=='scale') {
       const span=bounds.getSize(new THREE.Vector3());
       const rear=key==='back' || key==='*_glute' || key.startsWith('skel_spine_');
-      const oblique=key==='skel_*_toe_base' || key==='*_foot' || key==='abdomen' || key==='*_projection';
+      const oblique=key==='skel_*_toe_base' || key==='*_foot' || key==='abdomen' || key==='*_projection'
+        || sections.chest.groups['乳房形态'].includes(shapeControl);
       const angle=rear ? 180 : oblique ? (side==='right' ? -55 : 55) : 0;
       const width=oblique ? Math.hypot(span.x,span.z) : span.x;
       const distance=Math.max(.56,span.y*3.3,width*2.95/camera.aspect)+span.z/2;
@@ -1369,6 +1453,9 @@ const sections = {
     '肩颈轮廓':[['neck','颈部厚度',-10,10],pc('skel_head','颈部长度'),pc('skel_*_arm','肩部宽度'),['*_shoulder','肩部厚度',-12,15]]
   }},
   chest:{name:'胸部',view:[1.242,.55,0,.075],groups:{
+    '乳房形态':[['*_poleBalance','上下分布',-100,100,'%'],['*_roundness','轮廓圆润度',-100,100,'%'],
+      ['*_lateralBias','内外分布',-100,100,'%'],['*_lowerLength','下缘延伸',-100,100,'%'],
+      ['*_shapeDetail','隐式曲面细化',0,100,'%',1,100]],
     '轮廓微调':[['*_projection','前向突出',-15,45],['*_width','横向扩展',-10,12],['*_height','纵向扩展',-10,12],['*_upper','上部饱满度',-12,18],['*_lower','下部饱满度',-12,18]],
     '位置调整':[['*_outward','向外移动',-12,24],['*_lift','向上移动',-15,15]]
   }},
@@ -1464,6 +1551,11 @@ const shapePaths = {
   skel_head:[{ends:[[0,1396,88],[0,1462,82]]}],
   'skel_*_arm':[{ends:[[0,1396,88],[193,1372,34]]}],
   '*_shoulder':[{at:[160,1375,53],normal:[1,.25,0]}],
+  '*_poleBalance':[breastArc],
+  '*_roundness':[breastArc],
+  '*_lateralBias':[{at:[82,1236,166],clip:([x,,z])=>Math.abs(x)>.012 && z>.092}],
+  '*_lowerLength':[{...breastArc,at:[81,1198,155],clip:([,y,z])=>y>1.158 && y<1.235 && z>.09}],
+  '*_shapeDetail':[breastArc],
   '*_projection':[{at:[82,1236,166],clip:([x,,z])=>Math.abs(x)>.04 && Math.abs(x)<.125 && z>.11}],
   '*_width':[{at:[82,1236,166],clip:([x,,z])=>Math.abs(x)>.012 && z>.092}],
   '*_height':[breastArc],
@@ -1493,13 +1585,13 @@ const shapePaths = {
 };
 
 const shapeBindings=new Map();
-function shapeLines([key,name,,,unit='mm']) {
+function shapeLines([key,name,,,unit='mm',,fallback=0]) {
   const mesh=hasImplants && (comparing || beforeOnly()) ? reference : current;
   const p=mesh.geometry.attributes.position.array;
   const color=measureColors[0], lines=[];
   const paired=key.includes('*');
   const labelFor=s=>{
-    const value=state.values[key.replace('*',s)]??0;
+    const value=state.values[key.replace('*',s)]??fallback;
     const prefix=paired ? (s==='left' ? '左' : '右') : '';
     const label=key.startsWith('skel_spine_') && part==='whole' ? '躯干'+name : name;
     return prefix+label+' · '+(value>0?'+':'')+value+' '+unit;
@@ -1565,6 +1657,11 @@ const meanings = {
   skel_head:'调节颈根到颈部切面的长度，不代表颈椎长度。',
   'skel_*_arm':'使肩部和同侧上肢远离躯干中线。肩宽与胸廓横径是不同尺寸。',
   '*_shoulder':'改变肩峰周围的外形厚度，不能区分肌肉与皮下脂肪。',
+  '*_poleBalance':'负值让下部更饱满，正值让上部更饱满。可从侧面观察。',
+  '*_roundness':'向左收窄弧顶，向右让弧顶周围更圆润。',
+  '*_lateralBias':'负值偏向胸骨，正值偏向腋下。左右按模型自身方向区分。',
+  '*_lowerLength':'向左收短下缘，向右延长下缘到胸壁的回转弧。',
+  '*_shapeDetail':'0% 只用主成分（PCA）。调高后，神经网络会细调上面四项组合出的曲面。原形不受影响。',
   '*_projection':'使乳房中央轮廓向前突出。用于对齐术前侧面，不能当作假体凸度。',
   '*_width':'使内外侧轮廓向两侧展开。要记录患者基底直线宽度，请使用“基底宽”。',
   '*_height':'沿上下方向扩展轮廓，增加显示高度，不改变实测乳头位置。',
@@ -2068,7 +2165,7 @@ function panel() {
         preop=id;
         settings.scrollTop=0;
         panel();
-        if (id!=='measure') frame(id!=='shape');
+        if (id!=='measure') frame(true);
       },'preop-groups');
       for (const b of settings.querySelectorAll('.preop-groups button')) {
         const glyph={measure:'book',shape:'whole',coverage:'chest',landmarks:'focus'}[b.dataset.key];
@@ -2077,7 +2174,7 @@ function panel() {
     }
   }
   const shape=before && preop==='shape';
-  const groups=shape ? {'整体比例':sections.whole.groups['整体比例'],...page.groups} : chest ? {} : page.groups;
+  const groups=shape ? {...page.groups,'整体比例':sections.whole.groups['整体比例']} : chest ? {} : page.groups;
   const controls=Object.values(groups).flat();
   if (!controls.includes(shapeControl)) shapeControl=controls[0];
   $('shapeHints').hidden=!shapeControl;
@@ -2115,7 +2212,7 @@ function panel() {
   }
   if (part==='whole'||shape) {
     const el = section('体型预设');
-    if (shape) el.insertAdjacentHTML('beforeend','<p>先选全身体型，再调整下方的整体比例和胸部轮廓。肩颈、腰背和四肢可在身体部位菜单中单独调节。</p>');
+    if (shape) el.insertAdjacentHTML('beforeend','<p>全身体型与下方的乳房形态可以分别调整。</p>');
     const shapes = {'平均':[0,0],'纤细':[-1.1,-.4],'曲线':[-1,1.4],'厚实':[1.1,-.5]};
     const active=Object.keys(shapes).find(k=>shapes[k].every((v,i)=>v===(state.values['body_00'+i]??0)));
     buttonRow(el,Object.fromEntries(Object.keys(shapes).map(k=>[k,k])),active,key=>edit(()=>{
@@ -2132,6 +2229,20 @@ function panel() {
     }
     if (rows.some(r=>r[4]==='σ')) {
       el.insertAdjacentHTML('beforeend','<p class="legend">σ 表示模型中的变化幅度，不能作为人体测量单位。</p>');
+    } else if (title==='乳房形态') {
+      const presets={'原形':[0,0,0,0],'水滴':[-65,25,10,55],'圆润':[30,75,0,10],'锥形':[-10,-75,0,-25]};
+      buttonRow(el,Object.fromEntries(Object.keys(presets).map(k=>[k,k])),null,key=>edit(()=>{
+        presets[key].forEach((value,i)=>{
+          for (const k of keys(rows[i][0])) state.values[k]=value;
+        });
+      }));
+      const buttons=el.querySelectorAll('.row button');
+      el.oninput=el.onchange=()=>{
+        for (const b of buttons) pressed(b,presets[b.dataset.key].every((value,i)=>
+          keys(rows[i][0]).every(k=>(state.values[k]??0)===value)));
+      };
+      el.onchange();
+      el.insertAdjacentHTML('beforeend','<p class="legend">基于合成曲面训练。百分比表示调节幅度。选择「原形」可单独还原以下四项。</p>');
     } else if (title==='轮廓微调') {
       el.insertAdjacentHTML('beforeend','<p class="legend">下方 mm 表示局部位移调节量。患者尺寸请填在“术前测量”。</p>');
     }
@@ -2382,6 +2493,7 @@ async function start() {
     return new Response(stream).json();
   }));
   meta=body;
+  meta.shape=shapeModel;
   meta.febio=fields;
   meta.catalog = implantCatalog;
   evaluate = createGeometryEditor(meta);
@@ -2391,8 +2503,8 @@ async function start() {
     for (const [code,cc] of group.sizes) list.append(new Option(cc+' cc · '+group.name,code));
   }
   document.body.append(list);
-  $('stats').innerHTML = [meta.vertices.toLocaleString('en-US')+' 控制点',(meta.faces*16).toLocaleString('en-US')+' 实体三角面',Object.keys(meta.fields).length+' 项形体调节'].map(s=>'<span>'+s+'</span>').join('');
   createScene();
+  $('stats').innerHTML = [meta.vertices.toLocaleString('en-US')+' 控制点',(refinement.at(-1).triangles.length/3).toLocaleString('en-US')+' 实体三角面',(Object.keys(meta.fields).length+2*sections.chest.groups['乳房形态'].length)+' 项形体调节'].map(s=>'<span>'+s+'</span>').join('');
   refresh();
   if (!current.geometry.attributes.position) return;
 

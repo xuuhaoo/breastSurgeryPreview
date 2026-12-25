@@ -309,6 +309,56 @@ function createGeometryEditor(meta) {
     return total ? [clamp(mx/total,-30,50),clamp(my/total,-30,30)] : [0,0];
   }
 
+  // Fit once per edit in material coordinates. Each ray represents the
+  // same point throughout the tape search, even on a folded lower pole.
+  function shapeOffsets(side, values, active) {
+    const controls=['poleBalance','roundness','lateralBias','lowerLength']
+      .map(k=>clamp((values[side+'_'+k]??0)/100,-1,1));
+    if (!controls.some(Boolean)) return;
+    if (!meta.shape) throw Error('缺少乳房形态数据，请重新加载完整页面');
+    const {mapping,basis,layers}=meta.shape;
+    const detail=clamp((values[side+'_shapeDetail']??100)/100,0,1);
+    const code=mapping.map(row=>row.reduce((sum,w,j)=>sum+w*controls[j],0));
+    const weights=basis[0].map((_,j)=>basis.reduce((sum,row,k)=>sum+row[j]*code[k],0));
+    const patch=patches[side], ids=patch[0];
+    const [cx,cy]=patchCenter(template,patch);
+    const result=new Float32Array(3*ids.length);
+    const input=[0,0,0,...code], hidden=layers.map(rows=>new Float64Array(rows.length));
+    for (let i=0;i<ids.length;i++) {
+      if (!active[i]) continue;
+      const p=3*ids[i];
+      // Inverse stereographic chart, mirrored so positive x is lateral.
+      const u=.84*(template[p]/cx-1), v=.84*(template[p+1]-cy)/(cy-meta.under[0]);
+      const t=2/(1+u*u+v*v), x=u*t, y=v*t, z=t-1;
+      if (z<=0) continue;
+      const terms=[1,x,y,z,x*z,y*z,z*z,y*y,y*y*y];
+      const base=terms.reduce((sum,w,j)=>sum+w*weights[j],0);
+      // The field is r - 1 - PCA(direction) - residual(point,code).
+      // Start at the PCA surface, then refine its zero along the same ray.
+      let delta=base;
+      if (detail) for (let pass=0;pass<2;pass++) {
+        input[0]=x*(1+delta); input[1]=y*(1+delta); input[2]=z*(1+delta);
+        let prev=input;
+        for (let j=0;j<layers.length;j++) {
+          const rows=layers[j], next=hidden[j];
+          for (let k=0;k<rows.length;k++) {
+            const row=rows[k];
+            let sum=row[prev.length];
+            for (let n=0;n<prev.length;n++) sum+=prev[n]*row[n];
+            next[k]=j===layers.length-1 ? sum : Math.tanh(sum);
+          }
+          prev=next;
+        }
+        delta=base+.05*code.reduce((sum,w,j)=>sum+w*prev[j],0);
+      }
+      const gain=active[i]*smooth(z/.38)*(base+detail*(delta-base));
+      result[3*i]=Math.sign(cx)*x*gain;
+      result[3*i+1]=y*gain;
+      result[3*i+2]=z*gain;
+    }
+    return result;
+  }
+
   // Fit the absolute upper tape using both front patches together while
   // preserving the already fitted underbust section.
   function fitBust(vertices, original, scale, levels, target, values, fit, fixed) {
@@ -330,6 +380,7 @@ function createGeometryEditor(meta) {
         if (fixed.has(p) || original[p+1]<=fold) return 0;
         return smooth(weights[i]/.6)*smooth((original[p+1]-fold)/.043)*smooth((original[p+2]/z-.36)/.41);
       });
+      a.shape=shapeOffsets(side,values,a.active);
       // The GNM starting pose is already standing. Subtract the estimated
       // gravity field of that pose before applying the field at this size.
       a.rest=displacementField(0,Math.max(defaultTissueThickness,a.baseline??(z-a.wall)*mm),50);
@@ -339,6 +390,18 @@ function createGeometryEditor(meta) {
       for (const side of ['left','right']) {
         const a=fit[side], [cx,cy]=a.point, sign=Math.sign(cx);
         const [ids,weights]=patches[side];
+        if (a.shape) {
+          // Scale down smoothly on shallow chests. The attachment and the
+          // fixed underbust edges were excluded when building the offsets.
+          const depth=(patchCenter(vertices,patches[side])[2]-a.wall)*mm;
+          // At the minimum reachable tape the relaxed surface must still
+          // be attainable, including with several extreme controls at once.
+          const radius=(20+28*smooth(depth/55))*smooth((1-reduction)/.1)/mm;
+          for (let i=0;i<ids.length;i++) {
+            const p=3*ids[i];
+            for (let k=0;k<3;k++) vertices[p+k]+=radius*a.shape[3*i+k];
+          }
+        }
         a.depth=Math.max(0,(patchCenter(vertices,patches[side])[2]-a.wall)*mm);
         const change=displacementField(0,Math.max(a.depth,a.tissueThickness),a.support);
         for (let i=0;i<change.length;i++) change[i]-=a.rest[i];
@@ -908,7 +971,7 @@ function createGeometryEditor(meta) {
       if (t<=0 || t>=1) continue;
       const u=(sign*support[p]-cx)/half-.10;
       const area=smooth((1.35-Math.abs(u))/.55)*smooth((weights[i]-.25)/.5)*Math.exp(-1.5*u*u);
-      const free=smooth(t/.35)*smooth((1-t)/.61);
+      const free=smooth((t-.10)/.40)*smooth((1-t)/.61);
       const prior=smooth((support[p+1]-start[3*i+1])/(.39*span));
       vertices[p+1]-=sag*area*free*(1-.65*prior);
     }
