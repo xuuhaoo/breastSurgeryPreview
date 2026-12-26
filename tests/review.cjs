@@ -3,28 +3,76 @@
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {resolve}=require('node:path');
-const {pathToFileURL}=require('node:url');
+const {openPage,acceptDisclaimer}=require('../tools/open-page.cjs');
 const {chromium}=require('playwright-core');
 const {confirmed,implantReview}=require('../tools/model.cjs');
 const {merge}=require('../tools/lock-review.cjs');
-const root=file=>pathToFileURL(resolve(__dirname,'..',file)).href;
 
 async function download(page,selector) {
   const [file]=await Promise.all([page.waitForEvent('download'),page.locator(selector).click()]);
   return JSON.parse(readFileSync(await file.path(),'utf8'));
 }
 async function open(page,code) {
-  await page.goto(root('index.html')+(code?'?review='+code:''));
+  await openPage(page,code?'?review='+encodeURIComponent(code):'index.html');
   await page.waitForSelector(code?'#reviewSku':'#status.ready');
+}
+async function measurements(page) {
+  await open(page);
+  const input=async (id,value)=>{
+    await page.fill(id,value);
+    await page.press(id,'Enter');
+  };
+  await input('#bust','88');
+  assert.match(await page.innerText('#measured'),/补填下胸围/);
+  await input('#under','90');
+  assert.match(await page.innerText('#measured'),/上胸围应大于下胸围/);
+  await input('#under','75');
+  assert.equal(await page.innerText('#measured'),'');
+  assert.equal(await page.locator('#chestWidth,#chestDepth,#settings [id*="shapeDetail"]').count(),0);
+  assert.doesNotMatch(await page.innerText('#settings'),/下胸围截面尺寸|模型上胸围/);
+  await page.click('.preop-groups [data-key=shape]');
+  assert.doesNotMatch(await page.innerText('#settings'),/隐式曲面细化|局部形变已限幅/);
+  // No hidden value may silently disappear on import/save. If an old
+  // section conflicts with the tapes, release only those two dimensions.
+  const old=implantReview.plan('ERSD-300Q');
+  const keep={...old.values,bust:94,under:80,left_shapeDetail:0,right_shapeDetail:65};
+  old.values={...keep,chestWidth:36,chestDepth:22};
+  await page.setInputFiles('#file',{name:'legacy.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({version:'body-v4',state:old}))});
+  await page.waitForSelector('#fitWarning .restore-torso');
+  await page.click('#plans');
+  const exported=await download(page,'#save');
+  assert.deepEqual(exported.state.values,old.values);
+  await page.click('#fitWarning .restore-torso');
+  assert.deepEqual(await page.evaluate(()=>state.values),keep);
+  assert.deepEqual(await page.evaluate(()=>state.refs),old.refs);
+  assert.equal(await page.locator('.restore-torso').count(),0);
+  await page.click('#undo');
+  assert.deepEqual(await page.evaluate(()=>state.values),old.values);
+  await page.click('#step-before');
+  await page.click('#measured .restore-torso');
+  assert.deepEqual(await page.evaluate(()=>state.values),keep);
+  assert.equal(await page.innerText('#measured'),'');
+  console.log('围度输入提示、简化后的界面和旧方案自动拟合通过');
 }
 async function editor(page) {
   await open(page);
+  const menu=page.locator('#tissuePanel > summary');
+  const noReview=async()=>{
+    assert.equal(await page.locator('#settings a:is([href*="?review="],[href*="review/index.html"],[href*="recheck.html"])').count(),0);
+  };
+  await page.click('#workflow [data-key=implant]');
+  await noReview();
   await page.evaluate(()=>{
     state.refs={left:'ERSD-300Q',right:'ERSD-300Q'};
     refresh();
     goToStep('result');
   });
   const left=page.locator('#left_pocketWidth');
+  await noReview();
+  assert.ok(await menu.isVisible() && !await left.isVisible());
+  await menu.press('Enter');
+  assert.ok(await left.isVisible());
   assert.equal(await left.getAttribute('placeholder'),'自动 115');
   const baseline=await page.evaluate(()=>anatomy.left.mechanics.target);
   const input=async(selector,text)=>{
@@ -53,10 +101,12 @@ async function editor(page) {
   await page.click('#redo');
   assert.equal(await page.locator(tension).inputValue(),'84');
   await page.click('#effects [data-key="right"]');
+  assert.ok(await page.locator('#right_pocketWidth').isVisible());
   assert.equal(await page.locator('#right_pocketWidth').inputValue(),'');
   assert.equal(await page.locator(tension).inputValue(),'50');
   await input('#right_pocketHeight','151.2');
-  const plan=await download(page,'#nextStep');
+  await page.click('#plans');
+  const plan=await download(page,'#save');
   assert.equal(plan.state.values.left_pocketWidth,102.5);
   assert.equal(plan.state.values.left_pocketHeight,117.5);
   assert.equal(plan.state.values.left_skinTension,84);
@@ -70,10 +120,14 @@ async function editor(page) {
     evaluate=plan=>{window.solutionCount++;return solve(plan);};
   });
   await upload(plan);
+  await page.waitForSelector('#left_pocketHeight',{state:'attached'});
+  assert.ok(!await left.isVisible());
+  await menu.click();
   await page.waitForSelector('#left_pocketHeight');
   assert.deepEqual(await page.evaluate(()=>state),plan.state);
   assert.equal(await page.evaluate(()=>window.solutionCount),1,'导入方案重复计算');
   assert.match(await page.locator('#mechanicsReport').textContent(),/扩散半径/);
+  assert.match(await page.locator('#mechanicsReport').textContent(),/外缘斜向变化 · 70°\+\d+(?:\.\d+)? mm/);
   await page.evaluate(()=>{
     $('compare').click();
     $('compare').click();
@@ -109,7 +163,8 @@ async function editor(page) {
   });
   const initial=await distribution();
   await page.click('#workflow [data-key=before]');
-  await page.click('#settings .segments [data-key=left]');
+  await page.click('#preopTissue > summary');
+  await page.click('#preopTissue [data-key=left]');
   const spread='#settings input[aria-label="形变分散程度数值"]';
   await input(spread,'90');
   const changed=await distribution();
@@ -140,13 +195,19 @@ async function editor(page) {
   assert.equal(imported.count,preset.count+1);
   assert.ok(imported.heat<initial.heat && imported.target>initial.target);
   await page.click('#workflow [data-key=before]');
-  await page.click('#settings .segments [data-key=left]');
+  await page.click('#preopTissue > summary');
+  await page.click('#preopTissue [data-key=left]');
   assert.equal(await page.locator(spread).inputValue(),'35');
-  await page.click('#settings .segments [data-key=right]');
+  await page.click('#preopTissue [data-key=right]');
   assert.equal(await page.locator(spread).inputValue(),'0');
   await page.click('#workflow [data-key=result]');
   await page.setViewportSize({width:390,height:844});
+  assert.ok(!await left.isVisible());
+  await menu.click();
+  assert.ok(await left.isVisible());
   assert.ok(await page.evaluate(()=>settings.scrollWidth<=settings.clientWidth+1));
+  await menu.click();
+  assert.ok(!await left.isVisible());
   console.log('分侧输入校验、撤销重做、方案往返和窄屏通过');
 }
 
@@ -262,6 +323,7 @@ async function review(page) {
   assert.ok(await page.isDisabled('#nextStep'));
   assert.ok(await page.isVisible('#projectionProfile'));
   await page.reload();
+  await acceptDisclaimer(page);
   await page.waitForSelector('#wideCase');
   assert.equal(await read(),original);
   assert.match(await alert(),/宽体型/);
@@ -274,6 +336,7 @@ async function review(page) {
   await page.click('#previousStep');
   await page.waitForFunction(()=>document.getElementById('reviewCount').textContent.includes('1 待调整'));
   await page.reload();
+  await acceptDisclaimer(page);
   await page.waitForSelector('#reviewSku');
   assert.equal(await read(),'ERSM-105Q');
   assert.equal(await page.inputValue('#reviewNote'),'核对笔记');
@@ -284,6 +347,7 @@ async function review(page) {
   await page.click('#nextStep');
   await page.waitForFunction(()=>document.getElementById('previousStep').textContent.includes('解除本地锁定'));
   await page.reload();
+  await acceptDisclaimer(page);
   await page.waitForSelector('#reviewSku');
   assert.match(await alert(),/本款已锁定/);
   const exported=await download(page,'#exportReview');
@@ -303,7 +367,7 @@ async function review(page) {
 }
 
 async function atlas(page) {
-  await page.goto(root('review.html'));
+  await openPage(page,'review/index.html');
   const rows=page.locator('article');
   await page.waitForSelector('.scene img');
   assert.equal(await rows.count(),8);
@@ -353,7 +417,7 @@ async function atlas(page) {
     const ids=new Set(Object.values(implantAudit).flatMap(x=>[x,x.wide].filter(Boolean).map(a=>Math.floor(a.tile/12))));
     for (const id of ids) {
       const img=new Image();
-      img.src='docs/previews/'+id+'.webp';
+      img.src='../docs/previews/'+id+'.webp';
       await img.decode();
       if (img.naturalWidth!==1020 || img.naturalHeight!==2928) return false;
     }
@@ -364,7 +428,7 @@ async function atlas(page) {
 }
 
 async function report(page) {
-  await page.goto(root('recheck.html'));
+  await openPage(page,'review/recheck.html');
   const rows=page.locator('.entry');
   assert.equal(await rows.count(),68);
   const exportFile=async()=>{
@@ -400,7 +464,7 @@ async function report(page) {
   await page.selectOption('#sort','width');
   const widths=await rows.evaluateAll(items=>items.map(x=>Number(x.querySelector('summary span:nth-child(2)').childNodes[1].textContent.split(' × ')[0])));
   assert.deepEqual(widths,[...widths].sort((a,b)=>a-b));
-  await page.goto(root('recheck.html')+'#354-8007');
+  await openPage(page,'review/recheck.html#354-8007');
   await page.waitForSelector('[id="354-8007"][open] .evidence');
   assert.match(await page.getAttribute('.evidence a','href'),/review=354-8007$/);
   for (const width of [320,390,768,1280]) {
@@ -411,7 +475,7 @@ async function report(page) {
   await page.evaluate(async()=>{
     for (let i=0;i<6;i++) {
       const image=new Image();
-      image.src='docs/before/'+i+'.webp';
+      image.src='../docs/before/'+i+'.webp';
       await image.decode();
       if (image.naturalWidth!==1020 || image.naturalHeight!==2928) throw Error('原始三视图缺失');
     }
@@ -426,6 +490,7 @@ async function report(page) {
     page.setDefaultTimeout(12000);
     const errors=[];
     page.on('pageerror',error=>{errors.push(error.message);console.error(error.message);});
+    await measurements(page);
     await editor(page);
     await review(page);
     await atlas(page);

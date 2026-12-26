@@ -4,9 +4,9 @@ const {chromium}=require('playwright-core');
 const {readFileSync,writeFileSync,existsSync,mkdirSync,renameSync}=require('node:fs');
 const {resolve}=require('node:path');
 const original=require('../docs/initial-restrictions.json');
-const {pathToFileURL}=require('node:url');
+const {openPage}=require('./open-page.cjs');
 const {rayCheck}=require('./volume-check.cjs');
-const {measureSurface,surfaceFailures}=require('./surface-check.cjs');
+const {measureSurface,surfaceFailures,renderRevision}=require('./surface-check.cjs');
 const {measureShape,shapeFailures}=require('./shape-check.cjs');
 const {contours,projectionFailures}=require('./contour-check.cjs');
 const {meta,implantReview}=require('./model.cjs');
@@ -62,7 +62,6 @@ async function run(dir,selection=[],verify,{unilateral,variations}={}) {
   const lookup=implantReview.order(meta.catalog);
   const codes=selection.length ? selection : lookup;
   if (codes.some(c=>!lookup.includes(c))) throw Error('Unknown implant code');
-  const url=pathToFileURL(resolve(__dirname,'../index.html')).href;
   const queue=[...new Set(codes)];
   const total=queue.length;
   let completed=0;
@@ -72,7 +71,7 @@ async function run(dir,selection=[],verify,{unilateral,variations}={}) {
     try {
       const errors=[];
       page.on('pageerror',e=>errors.push(e.message));
-      await page.goto(url);
+      await openPage(page);
       await page.waitForSelector('#status.ready');
       // Deliberately audit the raw solver even when a release has a lock.
       await page.evaluate(()=>{evaluate=createGeometryEditor(meta);settings.replaceChildren();});
@@ -85,7 +84,7 @@ async function run(dir,selection=[],verify,{unilateral,variations}={}) {
           let report;
           if (path && existsSync(path+'.json') && existsSync(path+'.webp')) {
             const saved=JSON.parse(readFileSync(path+'.json'));
-            if (saved.stamp===state.stamp && saved.surface?.visualStamp===state.visualStamp && saved.restStamp===state.restStamp && saved.revision===7)
+            if (saved.stamp===state.stamp && saved.surface?.visualStamp===state.visualStamp && saved.restStamp===state.restStamp && saved.revision===renderRevision)
               report=saved;
           }
           if (!report) {
@@ -101,7 +100,7 @@ async function run(dir,selection=[],verify,{unilateral,variations}={}) {
             if (errors.length) throw Error(errors.join('\n'));
             const issues=[...surfaceFailures(surface),...shapeFailures(shape,{wide,unilateral,asymmetric:!!custom}),
               ...projectionFailures(projection,{wide})];
-            report={...state,revision:7,surface,shape,projection,gaps,issues};
+            report={...state,revision:renderRevision,surface,shape,projection,gaps,issues};
             if (gaps.some(x=>!x.covered)) report.issues.push('gap');
             if (path) {
               writeFileSync(path+'.webp',Buffer.from(shots,'base64'));

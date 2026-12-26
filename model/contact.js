@@ -5,7 +5,7 @@ const implantContact=(()=>{
   const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
   const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
   const cross=(x,y)=>[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
-  const clearance=4;
+  const {clearance}=tissueDiffusion;
   const frontDepth=(model,row,u,x,y)=>
     model.projection*(.09+.91*row.front*(1-u*u)**model.exponent)-implantBend(model,x,y);
 
@@ -84,7 +84,12 @@ const implantContact=(()=>{
     // decrease when a neighbouring contact has already lifted this face.
     const budget=predictor?20:360;
     for(let pass=1;pass<=budget;pass++){
-      for(const row of rows) {
+      // A one-way sweep can favour the last faces of a slow contact
+      // solve. Alternate direction over the final fifth of the budget
+      // while retaining the same iteration limit and stopping tests.
+      const reverse=!predictor && pass>.8*budget && pass%2;
+      for(let jRow=0;jRow<rows.length;jRow++) {
+        const row=rows[reverse?rows.length-1-jRow:jRow];
         const {i,j,k,a,b,c,target}=row;
         const gap=target-u[i]*a-u[j]*b-u[k]*c;
         if(gap<=0&&!row.load)continue;
@@ -172,6 +177,16 @@ const implantContact=(()=>{
       if (finish) {
         const field=mechanics.diffusion;
         layer=tissueDiffusion.thickness(field,sign*x,y);
+        // Preserve the lateral response under the final axial projection.
+        // Exchange equal integrals on the inclined plane. The broader
+        // source loses what the rim gains, without a second displacement.
+        if (field.rimTransfer>0) {
+          const u=2*sign*x/model.width,v=2*y/model.height;
+          const vertical=((v+.12)/.77)**2;
+          const rim=Math.exp(-(((u-.88)/.35)**2+vertical));
+          const core=Math.exp(-((u/.86)**2+vertical))*(.35/.86);
+          layer+=field.rimTransfer*(rim-core);
+        }
         if (field.fraction<1) layer=field.skin+(layer-field.skin)*field.fraction;
       }
       return add(i,j,k,a,b,c,miss+.14+Math.max(0,layer-clearance),.06);
@@ -243,18 +258,18 @@ const implantContact=(()=>{
     function rimStep(p,near,curvature) {
       if (curvature>=0) return 0;
       const x=frame[p],y=frame[p+1],u=2*x/model.width,v=2*y/model.height;
-      const taper=smooth((sign*u+.05)/.35)*smooth((1-Math.hypot(u,v))/.25);
+      const taper=smooth((sign*u+.05+.75*mechanics.diffusion.rimBend)/.35)*smooth((1-Math.hypot(u,v))/.25);
       if (!taper) return 0;
       const row=implantSection(model,v);
       if (Math.abs(u)>=row.width) return 0;
       let d2=0;
       for (const q of near) for (let k=0;k<3;k++) d2+=(frame[q+k]-frame[p+k])**2;
-      const excess=Math.min(0,curvature+d2/near.length/(2*.38*model.width));
+      const excess=Math.min(0,curvature+d2/near.length/(2*rimRadius));
       if (!excess) return 0;
       const freeGap=frame[p+2]-frontDepth(model,row,u/row.width,x,y)-clearance;
       return .55*taper*smooth(freeGap/Math.max(2,mechanics.transfer))*excess/Math.sqrt(1+excess*excess);
     }
-    const {contactPasses,rimPasses}=mechanics.diffusion;
+    const {contactPasses,rimPasses,rimRadius}=mechanics.diffusion;
     const passes=contactPasses+rimPasses;
     for (let pass=0;pass<passes;pass++) {
       normal.fill(0);step.fill(0);
@@ -326,7 +341,7 @@ const implantContact=(()=>{
     const up=Math.cos(model.pitch),tilt=Math.sin(model.pitch),axis=[sin*up,-tilt,cos*up];
     const mm=1000*scale,frame=new Float64Array(skin.length);
     const rejected=!!model.outOfBounds;
-    const factor=rejected ? mechanics.recipe.surfaceOnly : mechanics.recipe.contact*mechanics.diffusion.slip;
+    const factor=rejected ? mechanics.recipe.surfaceOnly : (mechanics.recipe.contact??.4)*mechanics.diffusion.slip;
     if(!factor)return;
     const blendRate=rejected ? .95 : .65, fairRate=rejected ? .35 : .55, repeats=rejected ? 1 : 4;
     const bandWeight=new Map(ids.map((id,i)=>[3*id,ctx.halo?.[i]??1]));

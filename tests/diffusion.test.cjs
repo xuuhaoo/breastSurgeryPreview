@@ -6,6 +6,7 @@ const {meta,evaluate,createGeometryEditor,standingMechanics,tissueDiffusion:d,im
   implantSection,implantBend}=require('../tools/model.cjs');
 const {increase,clearance}=require('../tools/volume-check.cjs');
 const {measureShape,shapeFailures,controlShape}=require('../tools/shape-check.cjs');
+const {rimPlan}=require('./conditions.cjs');
 const fixtures=require('./fixtures/bad-shapes.json');
 
 const near=(a,b,tol=1e-8)=>assert.ok(Number.isFinite(a) && Math.abs(a-b)<tol,a+' ≠ '+b);
@@ -79,22 +80,24 @@ function trace(state) {
   const source=file=>readFileSync(resolve(__dirname,'..',file),'utf8');
   const records=new Map(),active=[];
   const material={
+    clearance:d.clearance,
     prepare(region,...args) {
       const field=d.prepare(region,...args);
-      const row={side:region.sign>0?'left':'right',stages:[],density:0,cover:0};
+      const row={side:region.sign>0?'left':'right',stages:[],density:0,cover:0,lateral:0};
       records.set(field,row);
       return field;
     }
   };
-  for (const key of ['transport','relax','density','thickness']) material[key]=(field,...args)=>{
+  for (const key of ['transport','relax','density','thickness','lateralMotion']) material[key]=(field,...args)=>{
     const record=records.get(field);
     assert.ok(record,'使用了另一侧或上次计算的扩散状态');
     if (key==='density') record.density++;
     else if (key==='thickness') record.cover++;
+    else if (key==='lateralMotion') record.lateral++;
     else record.stages.push(key);
     return d[key](field,...args);
   };
-  const solver=Function('tissueDiffusion','implantSection','implantBend',source('contact.js')+
+  const solver=Function('tissueDiffusion','implantSection','implantBend',source('model/contact.js')+
     '\nreturn implantContact;')(material,implantSection,implantBend);
   const contact={fit(ctx){
     const record=records.get(ctx.mechanics.diffusion);
@@ -103,7 +106,7 @@ function trace(state) {
     active.push(!!result);
     return result;
   }};
-  const factory=Function('standingMechanics','tissueDiffusion','implantContact',source('geometry.js')+
+  const factory=Function('standingMechanics','tissueDiffusion','implantContact',source('model/geometry.js')+
     '\nreturn createGeometryEditor;')(standingMechanics,material,contact);
   const q=factory(meta)(state);
   for (const [field,row] of records) {
@@ -124,6 +127,7 @@ test('术前零次，普通、薄覆盖、联合接触和失败回退每个植�
   assert.deepEqual(both.records.map(x=>[x.side,...x.stages]),
     [['left',...regular,'contact'],['right',...regular]]);
   assert.ok(both.records[0].cover>0 && both.q.anatomy.left.mechanics.contactFit.extra.length>0);
+  assert.ok(both.records[0].lateral>0 && !both.records[1].lateral);
   assert.deepEqual(both.active,[true]);
   for (const region of Object.values(both.q.anatomy)) assert.ok(clearance(both.q.buffer,region).covered);
   const shallow=trace(single('ERSC-440Q',{bust:85,under:80},'right'));
@@ -169,6 +173,121 @@ test('薄覆盖外缘按局部层厚减弱曲率修正，不重做组织扩散�
     near(m.diffusion.parts[0].cc,m.Vg*m.Jg);
     near(m.diffusion.parts[1].cc,m.Vf*m.Jf);
   }
+});
+
+test('深隆起的高凸外侧随支撑增强而减少额外松弛，胸骨侧不多算一次',()=>{
+  for (const code of ['334-1259','334-1309','ERSC-725Q']) {
+    const extra=[];
+    for (const support of [0,50,100]) {
+      const plan=rimPlan(code);
+      plan.values.left_support=plan.values.right_support=support;
+      const result=evaluate(plan);
+      let volume=0;
+      for (const region of Object.values(result.anatomy)) {
+        const {mechanics:m,implant:g}=region;
+        const {passes,axialPasses}=m.diffusion;
+        assert.ok(axialPasses>=24 && axialPasses<=passes && passes<=48,code);
+        assert.ok(!g.outOfBounds && clearance(result.buffer,region).covered,code);
+        volume+=m.target;
+      }
+      const {passes,axialPasses}=result.anatomy.left.mechanics.diffusion;
+      extra.push(passes-axialPasses);
+      near(increase(result),volume,.1);
+    }
+    assert.ok(extra[0]>extra[1] && extra[1]>0 && extra[2]===0,code+' '+extra);
+  }
+});
+
+test('两侧等宽附近连续，圆形和水滴假体略宽时外侧饱满且体积守恒',()=>{
+  // The forward-lateral supporting plane measures the flank. A maximum
+  // over X alone can pick a point on the arm or back of the thorax.
+  function flank(result,side) {
+    const {sign,implant:g}=result.anatomy[side];
+    const skin=new Float32Array(result.buffer,0,3*meta.vertices);
+    const a=70*Math.PI/180;
+    let d=-Infinity;
+    for (const id of meta.patches[side][0]) {
+      const i=3*id;
+      if (Math.abs(skin[i+1]-g.y)>.00055*g.height || skin[i+2]<g.z-.035) continue;
+      d=Math.max(d,sign*skin[i]*Math.sin(a)+skin[i+2]*Math.cos(a));
+    }
+    return 1000*d;
+  }
+  // The 150 mm model takes a different route on the deeper torso.
+  // Test both, plus a small shell, a low dome and a high profile.
+  for (const [code,width,makePlan=r.plan] of [
+    ['ERSF-775Q',150,rimPlan],['ERSF-775Q',150],['ERSD-300Q',115],['334-1203',120],
+    ['ERSD-155Q',90],['ERSM-400Q',135],['SHPX415C',115],['ERSC-650Q',130],
+    ['334-1459',145],['354-6007',154,r.widePlan]
+  ]) {
+    const make=extra=>{
+      const state=makePlan(code);
+      for (const side of ['left','right']) state.values[side+'_baseWidth']=(width-extra)/10;
+      return evaluate(state);
+    };
+    const ref=make(0);
+    const rest=q=>new Float32Array(q.buffer,12*meta.vertices);
+    const last={left:0,right:0};
+    for (const extra of [-.1,0,.1,2,5,10]) {
+      const q=extra===0?ref:make(extra);
+      const wide=makePlan===r.widePlan;
+      const note=code+' Δ '+extra+' mm '+(wide?'宽体型':makePlan===rimPlan?'深峰':'默认');
+      if (makePlan!==rimPlan)
+        assert.deepEqual(shapeFailures(controlShape(meta,q,wide),{control:true,wide}),[],note);
+      assert.deepEqual(rest(q),rest(ref),note+' 术前面');
+      assert.equal(q.measurements[0][1],q.measurements[1][1],note+' 下围');
+      let total=0;
+      for (const side of ['left','right']) {
+        const a=q.anatomy[side],m=a.mechanics,g=a.implant,field=m.diffusion;
+        near(m.base,width-extra);
+        assert.equal(g.width,width);
+        assert.equal(g.projection,m.shell.projection);
+        assert.equal(g.height,m.shell.height);
+        assert.ok(!g.outOfBounds && !m.infeasible && Math.abs(m.error)<.1,note+' '+side);
+        if (width===150) assert.ok(m.contactFit && !m.stop,note+' 等宽附近未完成联合求解');
+        const ray=clearance(q.buffer,a);
+        assert.ok(ray.covered && ray.gap>=3.999 && ray.strip>=3.999,note+' 包覆');
+        total+=m.actual;
+        assert.ok(field.lateralTravel>=0 && field.lateralTravel<=1.1*.045*width);
+        if (extra<=0) {
+          near(field.lateralTravel,0);
+          near(field.rimTransfer,0);
+          near(field.returnBand,0);
+        }
+        const delta=flank(q,side)-flank(ref,side);
+        if (Math.abs(extra)<=.1) assert.ok(Math.abs(delta)<.1,note+' 外缘跳变 '+delta);
+        else {
+          assert.ok(delta>last[side]+.1 && delta<5,note+' 外缘变化 '+delta);
+          last[side]=delta;
+        }
+      }
+      near(increase(q),total,.001);
+    }
+  }
+});
+
+test('外缘位移受腔隙和局部受压厚度限制，固定边、内侧和对侧不接收额外位移',()=>{
+  const make=(changes={})=>{
+    const state=rimPlan('ERSF-775Q');
+    Object.assign(state.values,{left_baseWidth:14.5},changes);
+    return evaluate(state);
+  };
+  const standard=make(),field=standard.anatomy.left.mechanics.diffusion;
+  const tight=make({left_pocketWidth:130});
+  const thin=make({left_lateral_skin:1,left_lateral_gland:2,left_lateral_fat:2,left_lateral_retroFat:1});
+  assert.ok(field.lateralTravel>0 && tight.anatomy.left.mechanics.diffusion.lateralTravel<field.lateralTravel);
+  assert.ok(thin.anatomy.left.layers.lateral.loaded<d.clearance);
+  near(thin.anatomy.left.mechanics.diffusion.lateralTravel,0);
+  near(thin.anatomy.left.mechanics.diffusion.rimTransfer,0);
+  near(thin.anatomy.left.mechanics.diffusion.returnBand,0);
+  assert.ok(d.lateralMotion(field,.86,0,40,1)>0);
+  for (const point of [[-.4,0,40,1],[.86,0,40,0],[.86,1.4,40,1],[.86,0,-15,1]])
+    near(d.lateralMotion(field,...point),0);
+  const equal=make({left_baseWidth:15});
+  assert.deepEqual(equal.anatomy.right,standard.anatomy.right);
+  const a=new Float32Array(equal.buffer),b=new Float32Array(standard.buffer);
+  for (let p=0;p<3*meta.vertices;p+=3) if (a[p+3*meta.vertices]<=0)
+    for (let j=p;j<p+3;j++) assert.equal(a[j],b[j],'右侧顶点 '+p/3);
 });
 
 test('弯曲前后同一截面的前后壁差不变，弧顶和轴向凸度保持',()=>{

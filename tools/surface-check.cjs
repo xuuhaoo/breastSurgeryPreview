@@ -1,3 +1,7 @@
+// Bump when a shader or shading change requires fresh images even if
+// position stamps still match the earlier surface.
+const renderRevision=8;
+
 // Executed in the app's page, after the static Loop mesh has finished.
 // Keep these checks identical for the regression suite and the SKU audit.
 function measureSurface({name,centerY=1230,centerZ=120}) {
@@ -96,4 +100,4 @@ function surfaceFailures({count,faces,views,dihedral,peaks}) {
   return errors;
 }
 
-module.exports={measureSurface,surfaceFailures};
+module.exports={measureSurface,surfaceFailures,renderRevision};

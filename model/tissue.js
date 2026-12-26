@@ -4,9 +4,11 @@
 const tissueDiffusion=(()=>{
   const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
   const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
+  const clearance=4; // mm, engineering margin on the control mesh
 
   function prepare(region,spread,span) {
-    const {mechanics:m,implant:g,layers,sign,depth,nipple}=region;
+    const {mechanics:m,implant:g,layers,sign,depth}=region;
+    const nipple=region.apex??region.nipple;
     const {Js,Jg,Jf,Vg,Vf,transfer,base}=m;
     const zones=Object.values(layers);
     const skin=zones.reduce((sum,l)=>sum+l.partition.skin,0)/zones.length/Js;
@@ -21,7 +23,16 @@ const tissueDiffusion=(()=>{
     const ratio=g.projection/g.width;
     const narrow=thin*smooth((.34-ratio)/.05);
     const aspect=Math.sqrt(fx/fy);
-    const ax2=(.36*base)**2*Js*aspect,ay2=(.53*span)**2*Js/aspect;
+    // When the edge lies within the transfer band, its loaded width
+    // carries tissue too. Return to the native footprint as that edge
+    // becomes remote. Use at least a coarse lateral ring, as in contact.
+    const excess=Math.max(0,(g.width-base)/2);
+    const near=1-smooth((2*excess/Math.max(9,transfer)-1.1)/.65);
+    // A low dome displaces less tissue against the outer wall. Match
+    // the spreading width and the contact correction to that same load.
+    const flankLoad=.35+.65*smooth((ratio-.25)/.13);
+    const loadedWidth=base+2*excess*near*flankLoad;
+    const ax2=(.36*loadedWidth)**2*Js*aspect,ay2=(.53*span)**2*Js/aspect;
     // A more projecting dome has steeper shoulders. Transfer more of the
     // compressed material transversely, without adding volume at the pole.
     // Aspect thresholds and gain are coefficients of the graphical model.
@@ -56,7 +67,22 @@ const tissueDiffusion=(()=>{
     // At large area stretches, aggressive free relaxation can put the
     // outer shoulder back inside the shell and cause a sharp contact ridge.
     const reserve=1-.625*smooth((Js-1.95)/.10);
-    const passes=24+Math.round(24*reserve*loose*smooth((ratio-.27)/.065));
+    // Deep native contours need longer to distribute a local pole load.
+    // Use the stronger demand once, including when the cover is also thin.
+    const prominence=smooth((depth-45)/15);
+    // A narrow load on a deep mound concentrates at its centre. A disc
+    // close to the full width instead loads the outer shoulder. Between
+    // the two, preserve differences in projection on the same footprint.
+    const relative=g.width/base, compact=1-smooth((relative-.60)/.145);
+    const overlap=smooth(1-(base-g.width)/(.14*base));
+    const projecting=smooth((ratio-.38)/.11);
+    const crown=Math.max(compact,overlap,.23*projecting);
+    const axialPasses=24+Math.round(Math.max(12*prominence*crown,24*reserve*loose*smooth((ratio-.27)/.065)));
+    // A projecting shell loads the lateral arc even before the rim reaches
+    // the full base. Strong support resists that extra motion, preserving
+    // the projection difference between taller shells of the same width.
+    const freeFlank=1-smooth(region.support/100);
+    const passes=Math.max(axialPasses,24+Math.round(12*prominence*projecting*freeFlank));
     // Thin layers on low domes flatten under excess slip. Preserve more
     // motion for projecting rims, unequal axes or a base transition within
     // one transfer length on either side. Use the strongest of the three
@@ -67,15 +93,55 @@ const tissueDiffusion=(()=>{
       1-smooth((g.width-base)/(2*L)),
       smooth((ratio-.42)/.05));
     const slip=1-.5*thin*(1-shoulder);
-    const contactPasses=22-Math.round(thin*(11-26*shoulder));
+    // A deep native mound can carry a projecting rim without flattening
+    // its entire crown. Trade some isotropic smoothing for local bending.
+    const normalPasses=22-Math.round(thin*(11-26*shoulder));
+    // A low, broad dome under an overhanging lower pole needs bending
+    // across the crown. Taper it out on flat, high or mismatched shells.
+    const drape=smooth(((m.drape??0)-2)/5);
+    const rimBend=drape*smooth((relative-.90)/.075)*smooth((1.10-relative)/.065)
+      *smooth((ratio-.235)/.05)*(1-smooth((ratio-.31)/.08));
+    const contactPasses=Math.round(normalPasses*(1-.5*prominence-.34*rimBend));
     // In a second, one-sided bending step only excess convex curvature
     // can recede. Use the local cover, including any upper measurements.
-    const rimPasses=Math.round(16*smooth((20-layers.upper.effective)/12));
-    // The ordinary clearance solve has no contact relaxation. A thick
-    // upper layer needs more weight on the neighbouring tangent plane.
-    const transition=.06*smooth((layers.upper.effective-20)/28);
+    const rimPasses=Math.round(Math.max(16*smooth((20-layers.upper.effective)/12),(20+38*rimBend)*prominence));
+    const rimRadius=(.38+.20*prominence+.38*rimBend)*g.width;
+    // Only the positive half-width excess loads the lateral rim. Bound
+    // travel by both the membrane length and the local size of the shell.
+    // An undersized pocket resists slip. A wider one adds no free volume.
+    const reach=Math.min(.045*g.width,L);
+    // Near the clearance floor, spreading the last layer laterally would
+    // leave a flat roof. Use the local loaded cover, including measurements.
+    const mobile=smooth((layers.lateral.loaded-clearance)/clearance);
+    const lateralTravel=1.1*reach*Math.tanh(excess/reach)*Math.exp(-2*m.pinchX)*mobile*(1-region.shallow);
+    // The same mobile fraction governs free relaxation and contact.
+    // A shallow dome needs less transfer into the lateral shoulder.
+    const marginal=mobile*(1-region.shallow)*near;
+    const rimTransfer=1.4*flankLoad*marginal*lateralTravel;
+    // A substantial roll can leave a steep medial return. Widen the
+    // fairing stencil towards the centre without moving its fixed edge.
+    const returnBand=.45*marginal*smooth((lateralTravel/(.045*g.width)-.45)/.4);
+    // The ordinary solve has no contact relaxation. A thick upper
+    // layer needs more weight on the neighbouring tangent plane. A
+    // prominent native crown needs more local curvature smoothing.
+    const transition=.06*smooth((layers.upper.effective-20)/28)-(.10+.12*drape*compact)*prominence;
+    const shoulderWeight=.10*Math.min(1,excess/reach)*marginal;
     return {parts,skin,heat,cx,cy,core,rx2:radius2('x2'),ry2:radius2('y2'),
-      fraction,passes,slip,contactPasses,rimPasses,transition};
+      fraction,passes,axialPasses,slip,rimBend,contactPasses,rimPasses,rimRadius,lateralTravel,
+      marginal,rimTransfer,returnBand,transition:transition+shoulderWeight};
+  }
+
+  // Smooth lateral load in the inclined frame, with no medial tail.
+  // The pocket rim, upper pole, fold and fixed patch endpoints taper
+  // separately. The caller restores tissue volume before checking contact.
+  function lateralMotion(field,u,v,depth,weight) {
+    // On narrow shells the moving flank can lie well beyond the equator.
+    // Let the taper reach the overlying tissue, not the back of the torso.
+    const {marginal}=field;
+    const rim=smooth((1.65-Math.hypot(u,v)+.75*marginal)/(.68+.75*marginal));
+    const front=smooth((depth+7+8*marginal)/(30-7*marginal));
+    const window=smooth((u-.02)/.8)*rim*front*smooth((1-(v+.08)**2)/.9)*smooth(weight/.4);
+    return field.lateralTravel*window;
   }
 
   function thickness(field,x,y) {
@@ -148,6 +214,11 @@ const tissueDiffusion=(()=>{
     const free=[];
     for (let i=0;i<ids.length;i++) if (mobility[i]>0) free.push(i);
     for (let pass=0;pass<field.passes;pass++) {
+      // Taper the extra motion to zero at the sternum. The same mobility
+      // must weight the flux integral and the actual displacement.
+      if (pass===field.axialPasses) {
+        mobility=mobility.map((w,i)=>w*smooth((Math.abs(original[3*ids[i]])*mm-12)/38));
+      }
       normal.fill(0);
       for (let j=0;j<faces.length;j+=3) {
         const p=faces[j],q=faces[j+1],r=faces[j+2];
@@ -192,5 +263,5 @@ const tissueDiffusion=(()=>{
     }
   }
 
-  return Object.freeze({prepare,thickness,density,transport,relax});
+  return Object.freeze({clearance,prepare,thickness,density,transport,relax,lateralMotion});
 })();

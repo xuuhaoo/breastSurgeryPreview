@@ -19,8 +19,9 @@ function finish(code) {
   if (queued) {queued=false;check();return;}
   console.log(code?'扩散或轮廓检查失败，等待下一次保存':'扩散与轮廓检查通过，等待下一次保存');
 }
-for (const dir of ['.','assets','tests','tests/fixtures','tools']) watch(resolve(root,dir),(_,file)=>{
-  if (file && !/\.(?:js|cjs|html|css|json)$/.test(file)) return;
+for (const dir of ['.','editor','model','catalog','export','review','consent','assets/catalog','assets/catalog/images',
+  'assets/model','assets/review','tests','tests/fixtures','tools']) watch(resolve(root,dir),(_,file)=>{
+  if (file && !/\.(?:js|cjs|html|css|json|png|webp|svg)$/.test(file)) return;
   clearTimeout(timer);
   timer=setTimeout(check,350);
 });

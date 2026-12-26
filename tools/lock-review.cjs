@@ -31,7 +31,7 @@ if (require.main===module) {
   if (!file) throw Error('请提供逐款核对页面导出的 JSON 记录');
   const next=merge(JSON.parse(readFileSync(file,'utf8')));
   const rows=Object.entries(next).map(([k,v])=>'  '+JSON.stringify(k)+': '+JSON.stringify(v));
-  writeFileSync(resolve(__dirname,'../assets/confirmed.js'),
+  writeFileSync(resolve(__dirname,'../assets/review/confirmed.js'),
     '// User-approved standard phantom snapshots. Only tools/lock-review.cjs writes these.\n'+
     'const confirmedImplants=Object.freeze({\n'+rows.join(',\n')+'\n});\n');
   console.log('新增 '+(rows.length-Object.keys(confirmed).length)+' 个型号，共锁定 '+rows.length+' 款。');

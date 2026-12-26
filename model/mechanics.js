@@ -3,7 +3,7 @@
 // are scenario assumptions, not patient measurements or product tests.
 const standingMechanics = (() => {
   const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
-  const version='standing-3';
+  const version='standing-4';
   const defaults=Object.freeze({settling:1, spread:1, roll:1, foldPasses:0, foldBand:21});
   // The estimated share of unmeasured tissue and the UI spread setting
   // are separate scenario inputs. Never interpret one as a measurement

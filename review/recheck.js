@@ -1,5 +1,5 @@
 // Offline, read-only comparison of the original 68 restricted plans.
-(()=>{
+siteConsent.then(()=>{
   const $=id=>document.getElementById(id);
   const {controls,data}=implantRecheck;
   const catalog=new Map(implantCatalog.flatMap(group=>group.sizes.map(size=>[size[0],{...group,size}])));
@@ -60,12 +60,12 @@
   }
   function image(title,code,tile,path,turn) {
     return '<figure><figcaption><span>'+title+'</span><span>最大外缘转角 '+angle(turn)+'</span></figcaption>'+
-      '<div class="scene"><img width="1020" height="2928" alt="'+code+' '+title+'正面、斜面和侧面" src="./docs/'+
-      path+'/'+Math.floor(tile/12)+'.webp?v=review3" style="top:'+(-100*(tile%12))+'%"></div></figure>';
+      '<div class="scene"><img width="1020" height="2928" alt="'+code+' '+title+'正面、斜面和侧面" src="../docs/'+
+      path+'/'+Math.floor(tile/12)+'.webp?v=review4" style="top:'+(-100*(tile%12))+'%"></div></figure>';
   }
   function describe(row) {
     const {code,brand,name,shape,check:q,sides}=row;
-    const link='index.html?review='+encodeURIComponent(code);
+    const link='../index.html?review='+encodeURIComponent(code);
     const note=q.visible.length===0?'双侧均保留体表并隐藏假体透视。':
       (q.visible.length===1?'左侧':'')+'细分显示网格最小采样间隙 '+mm(q.displayGap)+' mm。';
     return '<div class="evidence"><div><h2>'+brand+' · '+(shape==='round'?'圆形':'水滴形')+'</h2>'+
@@ -150,4 +150,4 @@
   window.addEventListener('hashchange',locate);
   reset();
   locate();
-})();
+});

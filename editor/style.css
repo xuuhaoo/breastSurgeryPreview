@@ -46,7 +46,7 @@ button.primary:hover:not(:disabled) {background:#90ebdf;color:#081719}
 #menu {position:absolute;right:0;top:44px;width:166px;border:1px solid #39434f;background:var(--layer);border-radius:10px;padding:5px;box-shadow:0 12px 30px #0005}
 #menu button {width:100%;justify-content:flex-start}
 .line {height:18px;width:1px;background:#343c47;margin:0 4px}
-main {display:grid;grid-template-columns:clamp(168px,14.1vw,225px) 1fr clamp(310px,24vw,385px);min-height:0}
+main {display:grid;grid-template-columns:clamp(168px,14.1vw,225px) minmax(0,1fr) clamp(372px,31vw,468px);min-height:0}
 nav,aside,.nav-scroll,#settings,#viewTools {display:flex;flex-direction:column}
 nav,aside {min-height:0;min-width:0}
 nav {padding:0 13px;border-right:1px solid var(--edge);justify-content:space-between}
@@ -72,7 +72,6 @@ nav button[aria-pressed="true"]:after {content:"";background:var(--accent);width
 .scene-head>div,.scene-foot>div {pointer-events:auto}
 .caption {gap:10px}
 h1 {font-size:16px;letter-spacing:-.25px;font-weight:600}
-.caption span {font-size:11px;color:#b0bdcb;background:#ffffff08;border:1px solid #ffffff24;padding:1px 6px;border-radius:5px}
 .segments {background:#0f151c99;padding:4px;gap:3px;border-radius:9px;border:1px solid #ffffff12}
 .segments button {flex:1;font-size:12px;min-height:29px;gap:5px;padding:0 11px;border-radius:6px;color:#abb6c5}
 .segments button[aria-pressed="true"] {background:#304047;color:var(--accent)}
@@ -88,23 +87,35 @@ h1 {font-size:16px;letter-spacing:-.25px;font-weight:600}
 #message {color:#d6e6f3;position:absolute;left:50%;top:12%;transform:translateX(-50%);background:#0d1219ed;padding:9px 16px;box-shadow:0 4px 16px #0003;max-width:85%;width:max-content;border-radius:9px;pointer-events:none}
 #divider {position:absolute;inset:0;pointer-events:none;display:flex;justify-content:space-between;padding:78px 16px 0;color:#e0eefa;background:linear-gradient(to right,transparent calc(50% - .5px),#ffffff30 50%,transparent calc(50% + .5px))}
 #divider span {background:#151b23b8;padding:4px 13px;border-radius:6px;height:max-content;font-variant-numeric:tabular-nums;font-size:12px}
-aside {border-left:1px solid var(--edge)}
-.panel-title {justify-content:space-between;padding:0 var(--gutter);min-height:69px;border-bottom:1px solid var(--edge)}
+aside {
+  container:settings-panel / inline-size;
+  border-inline-start:1px solid var(--edge);
+  --panel-pad:clamp(12px,5cqi,24px);
+  --muted:#a6b4c5;
+  --field-edge:#3c4857;
+}
+.panel-title {justify-content:space-between;gap:8px;padding-inline:var(--panel-pad);min-height:57px}
+.panel-title:has(+ [hidden]) {border-bottom:1px solid var(--edge)}
+#panelName {margin-inline-end:auto}
+#panelName:focus-visible {outline:2px solid var(--accent);outline-offset:4px;border-radius:3px}
 h2 {font-size:18px;font-weight:600;gap:10px}
 .panel-title button {font-size:12px;padding:0;color:var(--muted);gap:5px}
 .panel-title button i svg {width:15px}
 #shapeHints {border-color:#394653;padding:0 9px;min-height:28px;border-radius:6px}
 #shapeHints[aria-pressed=true] {border-color:#347c74;color:var(--measure-mint)}
-#settings {padding:0 var(--gutter) 20px;flex:1}
+#settings {padding:0 var(--panel-pad) 18px;flex:1;scroll-padding-block:10px;overscroll-behavior:contain;min-block-size:0}
 #settings>* {flex-shrink:0}
-#settings section {padding:20px 0 7px}
-#settings section+section {border-top:1px solid var(--edge);margin-top:2px}
-#settings .segments {margin:20px 0 2px;background:#0c1016;gap:2px}
-#settings .segments button {min-height:32px;font-size:13px;padding:0 7px}
+#settings section {padding:16px 0 6px}
+#settings section+section {border-top:1px solid var(--edge)}
+#settings .segments {margin:14px 0 0;background:#0c1016;gap:2px}
+#settings .segments button {min-height:34px;min-inline-size:0;font-size:13px;padding:0 4px}
 #settings .segments button[aria-pressed="true"] {background:#203c3f}
-#settings h3 {font-size:14px;justify-content:space-between;margin-bottom:15px}
+#settings h3 {font-size:15px;font-weight:600;justify-content:space-between;gap:8px;margin-bottom:11px}
 #settings h3 button {font-size:12px;color:var(--accent);min-height:24px;gap:4px;padding:0}
 #settings h3 i svg {width:14px;height:14px}
+#settings h3 .region {letter-spacing:normal}
+#settings :is(button,summary):active:not(:disabled) {box-shadow:inset 0 0 0 2px #81d3c7}
+#settings :is(a,summary):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 .label {font-size:13px;justify-content:space-between;color:#cdd6e1;gap:6px}
 .label span {word-break:break-word}
 .label .locate {padding:0;gap:6px;min-height:27px;color:inherit}
@@ -116,17 +127,16 @@ h2 {font-size:18px;font-weight:600;gap:10px}
 .value {flex-shrink:0;gap:5px;color:#96a4b6;border-radius:6px;background:var(--layer);font-size:11px;line-height:25px;border:1px solid #303845;padding-right:7px}
 input[type=number] {font-size:13px;font-variant-numeric:tabular-nums;border:none;background:transparent;padding:2px 0 2px 5px;width:42px;text-align:right;color:#e4ecf4;appearance:textfield}
 input::-webkit-inner-spin-button,input::-webkit-outer-spin-button {-webkit-appearance:none}
-input[type=range] {cursor:pointer;display:block;margin:4px 0 15px;width:100%;appearance:none;background:transparent;height:18px;--track:linear-gradient(to right,#37424e var(--start),var(--accent) var(--start) var(--end),#37424e var(--end))}
+input[type=range] {cursor:pointer;display:block;margin:2px 0 11px;width:100%;appearance:none;background:transparent;height:24px;--track:linear-gradient(to right,#435261 var(--start),var(--accent) var(--start) var(--end),#435261 var(--end))}
 input[type=range]::-webkit-slider-runnable-track {height:4px;border-radius:4px;background:var(--track)}
 input[type=range]::-moz-range-track {height:4px;border-radius:4px;background:var(--track)}
 input[type=range]::-webkit-slider-thumb {appearance:none;width:12px;height:12px;background:var(--accent);border:2px solid #aff9eb;box-shadow:0 0 0 3px #62e0cf13;margin-top:-4px;border-radius:50%}
 input[type=range]::-moz-range-thumb {width:10px;height:10px;background:var(--accent);border:2px solid #aff9eb;border-radius:50%}
 select {margin-bottom:14px;font-size:13px;background:#1b222b;border:1px solid #323b46;width:100%;border-radius:7px;padding:8px 10px;cursor:pointer}
 .row {flex-wrap:wrap;gap:6px;margin:0 0 16px}
-.row button {border-color:#313d48;background:#1c222b;flex:1}
+.row button {border-color:var(--field-edge);background:#1c222b;flex:1}
 .row button[aria-pressed="true"] {border-color:#419d91;background:var(--tint)}
-#settings p {font-size:12px;color:var(--muted);line-height:1.75}
-#settings p {margin:3px 0 12px}
+#settings p {font-size:13px;color:var(--muted);line-height:1.65;margin:5px 0 12px}
 #settings .guide-help {margin:12px 0 0}
 footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 #status {gap:8px}
@@ -137,7 +147,7 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
 .hint {gap:9px;margin-left:auto}
 .hint svg {width:15px}
 @media (max-height:825px) {
-  .panel-title {min-height:58px}
+  .panel-title {min-height:48px}
   #settings section {padding:13px 0 4px}
   #settings .segments {margin:14px 0 2px}
   #settings h3 {margin-bottom:10px}
@@ -145,7 +155,7 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   nav h3 {margin-top:15px;margin-bottom:7px}
 }
 @media (max-width:1120px) {
-  main {grid-template-columns:148px 1fr 290px}
+  main {grid-template-columns:142px minmax(0,1fr) clamp(334px,34vw,372px)}
   nav {padding:0 8px}
   nav button {padding:0 9px;gap:8px;font-size:13px}
   header,footer {padding:0 16px;gap:14px}
@@ -156,7 +166,7 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
 }
 @media (max-width:950px) {
   .actions span,#zoom,.hint,#axes {display:none}
-  main {grid-template-columns:1fr 285px;grid-template-rows:48px 1fr}
+  main {grid-template-columns:minmax(0,1fr) clamp(312px,40vw,356px);grid-template-rows:48px minmax(0,1fr)}
   nav {grid-column:1/-1;flex-direction:row;border-bottom:1px solid var(--edge);border-right:none;padding:0 9px;align-items:center;gap:4px}
   nav h3,nav button[aria-pressed="true"]:after {display:none}
   #parts,.nav-scroll {display:flex;flex-direction:row;align-items:center;flex-shrink:0;padding:0;border:0;gap:3px}
@@ -165,7 +175,7 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   nav button i svg {width:17px;height:17px}
   #reset {border:0}
   #viewTools {right:8px;padding:2px}
-  #display i,.caption span {display:none}
+  #display i {display:none}
   .scene-head {top:12px}
   .scene-foot {bottom:10px}
   #divider {padding:52px 7px 0}
@@ -184,7 +194,7 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
   .actions button,.history button {min-height:30px;padding:0 5px;font-size:12px;gap:3px}
   .history button {width:27px}
   #plans i:first-child,#export i,#compare i,footer {display:none}
-  main {display:grid;grid-template-columns:100%;grid-template-rows:44px minmax(225px,46%) 1fr}
+  main {display:grid;grid-template-columns:100%;grid-template-rows:44px clamp(180px,33dvh,410px) minmax(0,1fr)}
   aside {border-left:0;border-top:1px solid var(--edge)}
   .panel-title {min-height:41px}
   h1 {font-size:14px}
@@ -219,37 +229,59 @@ footer {background:#10141a;border-top:1px solid var(--edge);color:var(--muted);f
 .estimate {display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;background:#1b2b31;border:1px solid #2f474b;border-radius:8px;padding:9px 12px;margin-bottom:12px;color:#b1c7ce;font-size:12px}
 .estimate strong {font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums;white-space:nowrap}
 .estimate span:last-child,.girth-table+.estimate span {margin-left:auto}
-#settings .cup-note {margin-top:-6px;font-size:11px}
+#settings .cup-note {margin-top:-6px;font-size:12px}
 #settings #coverageHint:empty {display:none}
 #selfFold {width:58px}
-.dims {display:flex;justify-content:space-around;border-radius:8px;background:#1d242d;padding:10px 0;color:#99a9ba;font-size:12px;text-align:center}
-.dims b {font-size:13px;font-weight:550;color:#e4f0f1;display:block;margin-top:2px}
+.dims {display:flex;justify-content:space-around;border-radius:8px;background:#192a30;padding:10px 0;color:#abbec8;font-size:12px;text-align:center}
+.dims b {font-size:15px;font-weight:600;color:#c4f8ef;display:block;margin-top:2px;font-variant-numeric:tabular-nums}
 .dims span {flex:1}
-.dims span+span {border-left:1px solid var(--edge)}
+.dims span+span {border-left:1px solid #34474d}
 #projectionProfile {display:flex;align-items:center;gap:10px;margin:10px 0;padding:8px 12px;background:#101921;border-radius:8px;font-size:12px;color:#bdcbd9}
-#projectionProfile svg {width:50%;max-height:150px;overflow:hidden}
+#projectionProfile svg {width:50%;max-height:124px;overflow:hidden}
 #projectionProfile figcaption {flex:1;line-height:1.8;white-space:nowrap}
 #projectionProfile b {display:block;color:var(--measure-mint);font-size:13px;margin:0 0 4px}
 #projectionProfile span {display:flex;align-items:center;gap:7px}
 #projectionProfile span::before {content:"";width:16px;border-top:2px dashed var(--measure-amber)}
-#projectionProfile span:nth-of-type(2)::before {border-top:2px solid #edf5ff}
+#projectionProfile .profile-projection::before {
+  height:7px;border:solid #91fff0;border-width:0 1px;
+  background:linear-gradient(#91fff0,#91fff0) center/100% 1px no-repeat;
+}
+#projectionProfile span:nth-of-type(3)::before {border-top:2px solid #edf5ff}
 #projectionProfile span:last-child::before {border-top:2px dotted #8498ad}
 details {font-size:12px;margin:9px 0;color:var(--muted)}
 details summary {cursor:pointer}
+#settings details:not(.tissue-section) {margin:0;font-size:13px}
+#settings details:not(.tissue-section)>summary {min-block-size:34px;align-content:center;padding-block:6px;color:#b7c6d6}
+#settings details:not(.tissue-section)>summary:hover {color:#eaf4fd}
 a {color:var(--accent)}
 .region {font-weight:400;color:var(--muted);font-size:12px}
 input[type=search] {font-size:13px;width:100%;margin:0 0 12px;padding:7px 10px;border-radius:6px;border:1px solid #303a47;background:#11151d}
 input[type=search]::placeholder {color:#8d9bad}
 input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 #settings section .row {margin-bottom:10px}
-#settings section:has(input[type=search]) select {margin-bottom:10px}
-#settings section:has(input[type=search]) h3 {margin-bottom:10px}
-#settings section:has(input[type=search]) {padding-bottom:3px}
-#settings .availability {margin:-5px 0 10px}
+#settings .spec-field {display:flex;align-items:center;gap:6px;margin-block-end:10px;min-inline-size:0}
+.spec-field>:first-child {flex:0 0 2.8em;color:#c4d1e0;font-size:13px}
+#settings .spec-field :is(.row,select,input) {flex:1 1 0;min-inline-size:0;margin:0}
+#settings .spec-field :is(select,input) {border-color:var(--field-edge);min-block-size:38px}
+#settings .spec-field .row {flex-wrap:nowrap}
+#settings .spec-field button {min-block-size:38px}
+#settings .spec-field>button {border-color:var(--field-edge);background:var(--layer);min-inline-size:36px;padding:0}
+#settings .spec-field>button:hover:enabled {background:#2d414a;color:var(--accent)}
+#smallerModel i {transform:rotate(90deg)}
+#largerModel i {transform:rotate(-90deg)}
+#settings .availability {margin:9px 0;color:#adc0d0;font-size:12px}
+#modelSearch[aria-invalid=true] {border-color:var(--measure-amber)}
 #fitWarning:empty {display:none}
-.tape {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:7px}
+.restore-torso {margin-block-start:6px;width:100%;color:var(--accent);background:var(--tint);min-height:40px;font-size:13px}
+.tape {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;margin-bottom:10px}
+.tape>span {font-size:12px;color:#afbdcc}
 .tape label {font-size:13px;color:#cdd6e1}
-.tape input[type=number] {width:100%;display:block;text-align:left;margin-top:6px;background:var(--layer);border:1px solid #303845;border-radius:6px;padding:8px 10px;font-size:14px}
+.tape input[type=number] {width:100%;display:block;text-align:left;margin-top:6px;background:var(--layer);border:1px solid var(--field-edge);border-radius:7px;padding:9px 11px;font-size:16px}
+#patientMeasures .region {margin-inline-end:auto;font-size:13px;font-weight:500}
+#settings #measureHints {color:#c7d2df;gap:7px;min-height:28px;padding-inline:4px}
+#measureHints::after {content:"";inline-size:28px;block-size:16px;border-radius:12px;background:radial-gradient(circle at 8px,#f4f8fc 5.5px,transparent 6.5px),#596776}
+#measureHints[aria-checked=true]::after {background:radial-gradient(circle at 20px,#123133 5.5px,transparent 6.5px),var(--accent)}
+#settings #measured:not(.warning) {color:#b7d9dc}
 .tape input::placeholder {color:#9ba9bc}
 #settings .warning {color:#efbc84}
 #implantLimit .fit-option {display:block;margin:6px 0 8px}
@@ -257,7 +289,7 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 #implantLimit .fit-option span {display:block;color:#d1dee8;margin:4px 0 7px}
 #implantLimit .change-implant {margin:0;white-space:normal}
 #effectNote button {pointer-events:auto;color:inherit;min-height:26px;padding:0 4px;font-size:inherit}
-#settings .row button {padding:0 3px;font-size:12px}
+#settings .row button {padding:0 3px;font-size:13px;min-block-size:37px}
 /* Projected dimensions stay inside the model viewport and never capture drags. */
 .dimension-tag {
   position:absolute;left:0;top:0;pointer-events:none;user-select:none;
@@ -273,7 +305,6 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 @media (max-width:720px) {
   .dimension-tag {font-size:11px;padding:2px 6px}
 }
-#constraint {padding:6px var(--gutter);font-size:12px;color:#ffcb84;background:#33281f}
 #settings .method {color:#bfccd9;line-height:1.8}
 .mint,.tape .mint {color:var(--measure-mint)}
 .amber,.tape .amber {color:var(--measure-amber)}
@@ -297,7 +328,12 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 .thickness input[type=number]:not(:placeholder-shown) {color:var(--measure-mint)}
 #effectNote {position:absolute;bottom:86px;left:50%;transform:translateX(-50%);border:1px solid #cd99543d;padding:4px 10px;color:#ffcf88;background:#151d27e8;border-radius:6px;font-size:12px;pointer-events:none;white-space:nowrap}
 .caption {background:#151e29ba;padding:5px 10px;border-radius:7px}
-.caption:has(#xray:not([hidden])) span {display:none}
+#divider :is(b,small) {font:inherit}
+@media (max-width:720px),(max-height:480px) {
+  /* Keep the orientation labels and actionable warnings. The result
+     panel already carries both girths below this small viewport. */
+  #divider small,#effectNote:not(:has(button)) {display:none}
+}
 #xray {font-size:12px;min-height:28px;padding:0 3px;color:#c3d0df}
 #xray i {display:block;width:28px;height:16px;border-radius:12px;background:#596776;padding:2px}
 #xray i::after {content:"";display:block;width:12px;height:12px;background:#f4f8fc;border-radius:50%;transition:transform .15s}
@@ -316,57 +352,142 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
   #display button {padding-inline:3px}
 }
 
-/* Step navigation stays in reach while the active form scrolls. */
+/* Keep navigation and the next action available as form content scrolls. */
 #workflow,#stepActions {flex-shrink:0}
-.stepper {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:14px 10px;border-bottom:1px solid var(--edge);background:#141a22}
-.stepper button {position:relative;flex-direction:column;padding:0 2px;gap:6px;font-size:12px;color:#9ba9ba;border:0}
-.stepper button span {display:grid;place-items:center;width:24px;height:24px;border:1px solid #414d5b;border-radius:50%;font:600 12px/1 system-ui}
-.stepper button:not(:last-child)::after {content:"";position:absolute;height:1px;background:#394553;top:12px;left:calc(50% + 17px);width:calc(100% - 34px)}
+.stepper {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  padding:0 var(--panel-pad) 10px;
+  border-bottom:1px solid var(--edge);
+  gap:8px;
+}
+.stepper button {
+  position:relative;
+  padding:0 2px;
+  gap:6px;
+  font-size:13px;
+  color:var(--muted);
+  min-block-size:36px;
+  border:0;
+}
+.stepper button span {
+  display:grid;
+  place-items:center;
+  inline-size:21px;
+  block-size:21px;
+  border:1px solid #526071;
+  border-radius:50%;
+  font:600 12px/1 system-ui;
+}
+.stepper button:not(:last-child)::after {
+  content:"";
+  position:absolute;
+  height:1px;
+  width:clamp(6px,4cqi,23px);
+  background:#405060;
+  left:calc(100% + 4px);
+  transform:translateX(-50%);
+}
 .stepper button.past::after {background:#367f78}
 .stepper button.past span {color:var(--accent);border-color:#367f78}
-.stepper button[aria-pressed=true] {background:transparent;color:var(--accent);font-weight:600}
-.stepper button[aria-pressed=true] span {color:#0f302d;background:var(--accent);border-color:var(--accent)}
-#stepActions {display:flex;gap:9px;border-top:1px solid var(--edge);padding:14px var(--gutter) 0}
-#stepActions button {min-height:38px}
-#previousStep {border-color:#384450;min-width:29%}
-#nextStep {flex:1;padding:0 8px}
-.preop-groups {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:15px 0 0}
-.preop-groups button {padding:0 6px;justify-content:flex-start;gap:8px;font-size:13px;min-height:36px;border:1px solid #303b46;background:#1a2029}
-.preop-groups button i {margin-left:5px}
-.preop-groups svg {width:16px;height:16px}
-.preop-groups button[aria-pressed=true] {color:var(--accent);background:#193333;border-color:#316961}
-#settings section .segments {margin:0 0 12px}
-.selection {border-radius:8px;padding:0 12px;background:#1b232d;margin-bottom:10px}
-.selection>div {display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px;font-size:13px;padding:10px 0}
-.selection>div+div {border-top:1px solid #303a45}
-.selection b,.selection small,.girth-table th {color:#a3b2c4;font-weight:400;font-size:12px}
-.selection small {display:block;overflow-wrap:anywhere}
-.change-implant {width:100%;color:var(--accent);background:var(--tint);margin-bottom:10px}
-.girth-table {font-size:13px;width:100%;border-collapse:collapse;text-align:right;margin-bottom:13px;font-variant-numeric:tabular-nums}
+.stepper button[aria-current] {background:transparent;color:var(--accent);font-weight:650}
+.stepper button[aria-current] span {color:#0f302d;background:var(--accent);border-color:var(--accent)}
+#stepActions {display:flex;gap:10px;border-top:1px solid var(--edge);padding:12px var(--panel-pad);background:#151b23}
+#stepActions button {min-height:42px;font-size:14px}
+#previousStep {border-color:#43505e;min-inline-size:29%}
+#nextStep,#savePngBtn {flex:1;padding:0 8px}
+#nextStep.primary i {transform:rotate(-90deg)}
+#stepActions i svg {width:16px}
+.preop-groups {
+  display:grid;
+  grid-template-columns:1.16fr repeat(3,1fr);
+  border-bottom:1px solid #34404d;
+  gap:4px;
+  padding-block-start:3px;
+}
+.preop-groups button {
+  padding-inline:2px;
+  min-block-size:44px;
+  color:#b5c2d1;
+  border:0;
+  border-block-end:2px solid transparent;
+  border-radius:0;
+}
+.preop-groups button[aria-pressed=true] {
+  color:var(--accent);
+  font-weight:600;
+  background:transparent;
+  border-block-end-color:var(--accent);
+}
+#settings section .segments {margin:0 0 11px}
+.selection {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.selection>:is(button,div) {
+  display:grid;
+  grid-template-columns:auto 1fr;
+  align-items:start;
+  white-space:normal;
+  text-align:start;
+  border:1px solid var(--field-edge);
+  border-radius:7px;
+  background:#1b232d;
+  padding:8px 10px;
+  font-variant-numeric:tabular-nums;
+  gap:3px 8px;
+}
+.selection button[aria-pressed=true] {border-color:#428d85;background:#1a3235}
+.selection b {color:var(--muted);font-size:12px;font-weight:500}
+.selection [aria-pressed=true] b {color:var(--accent)}
+.selection span {display:contents}
+.selection small {grid-column:1/-1;color:#b3c2cf;font-size:12px;font-weight:400;text-wrap:balance}
+.selection small:first-child {font-weight:550;color:#e3ebf3}
+.shared-spec {grid-template-columns:minmax(0,1fr);margin-block-end:8px}
+.shared-spec>div {grid-template-columns:auto 1fr auto;align-items:baseline;font-size:13px}
+.shared-spec small:first-child {grid-column:3}
+#implantLimit .change-implant {width:100%;color:var(--accent);background:var(--tint);margin-bottom:10px}
+.girth-table {font-size:14px;width:100%;border-spacing:0;text-align:right;margin-bottom:12px;font-variant-numeric:tabular-nums}
+.girth-table th {font-size:13px;color:#afbfce;font-weight:450}
 .girth-table th:first-child {text-align:left}
-.girth-table td,.girth-table th {padding:7px 2px;border-bottom:1px solid var(--edge)}
-.girth-table td:last-child {color:var(--accent)}
+.girth-table td,.girth-table th {padding:5px 3px;border-bottom:1px solid var(--edge)}
+.girth-table td:nth-child(3) {font-weight:650;color:white}
+.girth-table td:last-child {color:var(--accent);font-weight:600}
+#settings #resultSummary .cup-note {margin-block-end:3px}
+#settings #resultSummary+section {padding-block:10px 0}
+#settings #resultSummary+section h3 {margin-block-end:8px}
+#settings #resultSummary+section #implantLimit {margin-block:6px}
+#resultSummary+section #projectionProfile {margin-block:8px 2px;padding-block:5px}
+#resultSummary+section #projectionProfile svg {max-block-size:108px}
 @media (max-height:825px),(max-width:720px) {
-  .stepper {padding:8px}
-  .stepper button {gap:3px}
-  #stepActions {padding-top:8px}
-  #stepActions button {min-height:33px}
-  .preop-groups {margin-top:10px}
-  .preop-groups button {min-height:31px}
+  .stepper {padding-block-end:6px}
+  #stepActions {padding-block:8px}
+  #stepActions button {min-height:38px}
+  .preop-groups button {min-block-size:39px}
+}
+@media (max-height:825px) and (min-width:721px) {
+  #settings #resultSummary {padding-block:9px 4px}
+  #settings #resultSummary+section {padding-block-start:6px}
+  .girth-table {margin-block-end:8px}
+  .girth-table td,.girth-table th {padding-block:4px}
+  .selection>:is(button,div) {padding-block:6px;row-gap:1px}
+  #resultSummary .estimate {padding-block:6px}
+  #resultSummary+section #projectionProfile {margin-block:6px 0;padding-block:3px}
+  #resultSummary+section #projectionProfile figcaption {line-height:1.5}
+  #resultSummary+section #projectionProfile svg {max-block-size:96px}
 }
 @media (max-width:720px) {
-  .stepper button {flex-direction:row;gap:4px}
-  .stepper button span {width:17px;height:17px;font-size:10px}
-  .stepper button:not(:last-child)::after {display:none}
-  .stepper {padding:2px 5px}
-  #stepActions button {min-height:30px}
+  #stepActions {padding-block-end:max(8px,env(safe-area-inset-bottom,0px))}
+  #settings .body-presets {display:flex;align-items:center;gap:12px;padding-block:9px}
+  #settings .body-presets :is(h3,.row) {margin:0}
+  .body-presets .row {flex:1}
+  #settings #patientMeasures {padding-block-start:2px}
+  #settings #patientMeasures h3 {margin-block-end:2px}
+  #settings #patientMeasures .row {margin-block-end:8px}
 }
 @media (max-width:350px) {
   #parts button i {display:none}
 }
 @media (max-height:680px) and (max-width:720px) {
-  main {grid-template-rows:44px minmax(155px,39%) 1fr}
-  aside .panel-title {min-height:34px}
+  main {grid-template-rows:44px clamp(124px,29dvh,200px) minmax(0,1fr)}
+  aside .panel-title {min-height:36px}
 }
 
 .pocket {border:0;min-inline-size:0;margin:0 0 14px;padding:0}
@@ -379,15 +500,97 @@ input[type=search]::-webkit-calendar-picker-indicator {opacity:.5}
 .mechanics-stats>div {display:flex;justify-content:space-between;gap:6px;padding:5px 0;align-items:baseline}
 .mechanics-stats dt {color:#afbed0}
 .mechanics-stats dd {margin:0;text-align:right}
-.mechanics-stats>div:nth-child(5),.mechanics-stats>div:last-child {border-top:1px solid var(--edge);margin-top:4px;padding-top:9px}
+#mechanicsReport>.mechanics-stats>div:nth-child(4),.mechanics-stats>div:last-child {border-top:1px solid var(--edge);margin-top:4px;padding-top:9px}
 .mechanics-stats>div:last-child dd {color:var(--accent);font-weight:650;font-size:14px}
 @media (pointer:coarse) {
   .pocket .tape input[type=number] {font-size:1rem;min-height:48px}
 }
 
-.review-link {display:block;font-size:13px;text-align:center;border-radius:7px;margin-top:14px;padding:10px;background:var(--tint);text-decoration:none}
-.audit-link {display:block;text-align:center;margin-top:9px;font-size:13px}
-.review-link:focus-visible,.audit-link:focus-visible,.reviewing a:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+.tissue-section {color:inherit;margin:7px 0 0;font-size:14px}
+.tissue-section>summary {
+  display:flex;align-items:center;gap:8px;
+  min-block-size:46px;padding-inline:12px;
+  border:1px solid #3b4856;background:#1b232d;
+  border-radius:8px;font-weight:600;list-style:none;
+}
+.tissue-section>summary::-webkit-details-marker {display:none}
+.tissue-section>summary span {margin-inline-start:auto;color:#b5c5d6;font-size:12px;font-weight:400}
+.tissue-section>summary i {color:var(--accent);transform:rotate(-90deg)}
+.tissue-section>summary i svg {width:16px}
+.tissue-section>summary:hover {background:#22323e}
+.tissue-section[open]>summary {border-color:#35635e;color:var(--accent)}
+.tissue-section[open]>summary i {transform:none}
+#tissueFields {padding:14px 0 0}
+#tissueFields h3 {border-top:1px solid var(--edge);padding-top:12px}
+#tissuePanel:not([open])>summary span {display:none}
+/* Keep a single selector close to the tissue controls while leaving enough
+   space to scroll focused fields clear of it. Short screens use normal flow. */
+@media (min-height:760px), (min-width:721px) and (min-height:640px) {
+  #tissuePanel>summary span {display:none}
+  #effects:has(#tissuePanel[open])>:is(.segments,.selection:not(.shared-spec)) {
+    position:sticky;
+    inset-block-start:0;
+    z-index:1;
+    background:var(--bg);
+    box-shadow:0 0 0 6px var(--bg);
+  }
+  #settings:has(#tissuePanel[open]) {scroll-padding-block-start:68px}
+  #settings:has(#tissuePanel[open]):has(.selection:not(.shared-spec)) {scroll-padding-block-start:108px}
+}
+#settings #preopTissue h3 {margin-block-start:16px;font-size:14px}
+@container settings-panel (inline-size < 375px) {
+  .stepper button {gap:4px;font-size:12px}
+  .stepper button span {width:18px;height:18px;font-size:11px}
+  .stepper button:not(:last-child)::after {width:7px}
+  .preop-groups {gap:2px}
+  #settings :is(.preop-groups,.row) button {font-size:12px;padding-inline:2px}
+  .selection {gap:6px}
+  .selection>:is(button,div) {padding:8px;column-gap:5px;font-size:12px}
+  .selection small {font-size:11.5px}
+  .spec-field>:first-child {flex-basis:2.4em;font-size:12px}
+  #settings .spec-field {gap:5px}
+  #settings .spec-field>button {min-inline-size:30px}
+  #settings .spec-field :is(select,input) {padding-inline:6px}
+  .tape {column-gap:8px}
+  #stepActions button {font-size:13px}
+}
+@container settings-panel (inline-size < 338px) {
+  .stepper button:not(:last-child)::after {display:none}
+  .stepper {gap:2px;padding-inline:6px}
+  #settings .spec-field:has(select) {display:grid;grid-template-columns:minmax(0,1fr) auto auto}
+  #settings .spec-field:has(select)>label,#implantSeries {grid-column:1/-1}
+  #settings .estimate {padding-inline:8px;column-gap:5px}
+  #settings h3 {font-size:14px}
+}
+@media (pointer:coarse) {
+  aside :is(button,summary,input,select) {min-block-size:44px}
+  #stepActions button,#settings :is(.row,.segments,.spec-field) button,#settings :is(input,select),#settings h3 button,
+  #settings .spec-field :is(input,select),
+  #settings #measureHints,#settings details:not(.tissue-section)>summary,.preop-groups button {
+    min-block-size:44px;
+  }
+  #settings .spec-field>button {min-inline-size:44px}
+  #settings :is(input,select) {font-size:16px}
+  #settings .value input {width:56px}
+  .stepper {padding-block-end:3px}
+  .stepper button {min-block-size:44px}
+  .panel-title {min-block-size:44px}
+  .panel-title button {min-block-size:44px}
+}
+@media (max-height:540px) {
+  body {grid-template-rows:46px minmax(0,1fr)}
+  footer {display:none}
+  body:not(.reviewing) aside {overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:8px}
+  body:not(.reviewing) #settings {flex:none;overflow:visible;padding-block-end:8px}
+}
+@media (max-height:540px) and (min-width:540px) and (max-width:720px) {
+  main {grid-template-columns:minmax(0,1fr) clamp(290px,48vw,340px);grid-template-rows:40px minmax(0,1fr)}
+  aside {border-inline-start:1px solid var(--edge)}
+  .scene-head {inset-inline:4px}
+  #display button {padding-inline:3px}
+  #toolbar button {font-size:11px}
+}
+summary:focus-visible,.reviewing a:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 .reviewing :is(nav,.history,.file-menu,#export) {display:none}
 .reviewing main {grid-template-columns:1fr clamp(320px,28vw,405px);grid-template-rows:1fr}
 .reviewing #settings label {font-size:13px;display:block;margin-bottom:7px}

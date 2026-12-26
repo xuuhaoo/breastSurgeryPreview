@@ -4,7 +4,7 @@ const {chromium}=require('playwright-core');
 const assert=require('node:assert/strict');
 const {resolve}=require('node:path');
 const {readFileSync,writeFileSync}=require('node:fs');
-const {pathToFileURL}=require('node:url');
+const {openPage}=require('../tools/open-page.cjs');
 const {meta,evaluate,implantReview:r}=require('../tools/model.cjs');
 const {measureShape,shapeFailures}=require('../tools/shape-check.cjs');
 const {measureSurface,surfaceFailures}=require('../tools/surface-check.cjs');
@@ -112,7 +112,7 @@ async function sheet(rows) {
     const page=await browser.newPage({viewport:{width:1456,height:930}});
     const errors=[],images=[];
     page.on('pageerror',e=>errors.push(e.message));
-    await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
+    await openPage(page);
     await page.waitForSelector('#status.ready');
     for (const {plan,code,side,kind,tag} of plans) {
       const id=code+' '+(tag||side||'双侧');

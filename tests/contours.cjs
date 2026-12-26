@@ -3,7 +3,7 @@
 const {chromium}=require('playwright-core');
 const {resolve}=require('node:path');
 const {readFileSync,writeFileSync}=require('node:fs');
-const {pathToFileURL}=require('node:url');
+const {openPage}=require('../tools/open-page.cjs');
 const assert=require('node:assert/strict');
 const {contours}=require('../tools/contour-check.cjs');
 const {meta,evaluate,implantReview:r}=require('../tools/model.cjs');
@@ -95,7 +95,7 @@ async function sheet() {
     const page=await browser.newPage({viewport:{width:1456,height:930}});
     const errors=[];
     page.on('pageerror',err=>errors.push(err.message));
-    await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
+    await openPage(page);
     await page.waitForSelector('#status.ready');
     assert.doesNotMatch(await page.locator('body').innerText(),/胸部为几何示意|不能预测术后效果/);
     for (const dims of cases) {

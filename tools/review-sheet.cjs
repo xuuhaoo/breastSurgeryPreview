@@ -2,7 +2,7 @@
 // is rendered. Each tile uses the app's WebGL surface or its axial cut.
 const {chromium}=require('playwright-core');
 const {resolve}=require('node:path');
-const {pathToFileURL}=require('node:url');
+const {openPage}=require('./open-page.cjs');
 const {writeFileSync}=require('node:fs');
 
 async function sheet(codes) {
@@ -91,7 +91,7 @@ async function sheet(codes) {
   const browser=await chromium.launch({channel:'chrome',args:['--enable-unsafe-swiftshader']});
   try {
     const page=await browser.newPage({viewport:{width:1440,height:960}});
-    await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
+    await openPage(page);
     await page.waitForSelector('#status.ready');
     const data=await page.evaluate(sheet,codes.length?codes:['ERSD-300Q','ERSC-300Q','334-1203']);
     writeFileSync(resolve(file||'docs/review.png'),Buffer.from(data,'base64'));

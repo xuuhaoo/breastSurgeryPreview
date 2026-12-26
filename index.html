@@ -4,26 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#12161b">
-  <title>BreastEnhanceStudio · 三维形体编辑器</title>
+  <title>BreastEnhanceStudio · 隆乳效果预估</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./style.css?v=standing3">
+  <link rel="stylesheet" href="./editor/style.css?v=standing4">
+  <link rel="stylesheet" href="./catalog/size-chart.css?v=1">
+  <link rel="stylesheet" href="./export/png-export.css?v=1">
+  <link rel="stylesheet" href="./consent/consent.css?v=1">
+  <script defer src="./consent/consent.js?v=1"></script>
   <script defer src="./vendor/three.min.js"></script>
   <script defer src="./vendor/OrbitControls.js"></script>
-  <script defer src="./assets/body.js"></script>
-  <script defer src="./assets/catalog.js"></script>
-  <script defer src="./assets/febio.js?v=20261226-fe2"></script>
-  <script defer src="./assets/shape.js?v=1"></script>
-  <script defer src="./assets/implant-tuning.js?v=standing3"></script>
-  <script defer src="./mechanics.js?v=standing3"></script>
-  <script defer src="./tissue.js?v=standing3"></script>
-  <script defer src="./contact.js?v=standing3"></script>
-  <script defer src="./geometry.js?v=standing3"></script>
-  <script defer src="./assets/confirmed.js?v=standing3"></script>
-  <script defer src="./assets/audit.js?v=standing3"></script>
-  <script defer src="./review.js?v=standing3"></script>
-  <script defer src="./app.js?v=standing3"></script>
+  <script defer src="./assets/model/body.js"></script>
+  <script defer src="./assets/catalog/catalog.js"></script>
+  <script defer src="./catalog/size-chart.js?v=1"></script>
+  <script defer src="./assets/model/febio.js?v=20261226-fe2"></script>
+  <script defer src="./assets/model/shape.js?v=1"></script>
+  <script defer src="./assets/model/implant-tuning.js?v=standing3"></script>
+  <script defer src="./model/mechanics.js?v=standing4"></script>
+  <script defer src="./model/tissue.js?v=standing4"></script>
+  <script defer src="./model/contact.js?v=standing4"></script>
+  <script defer src="./model/geometry.js?v=standing4"></script>
+  <script defer src="./assets/review/confirmed.js?v=standing3"></script>
+  <script defer src="./assets/review/audit.js?v=standing4"></script>
+  <script defer src="./review/review.js?v=standing4"></script>
+  <script defer src="./editor/app.js?v=standing4"></script>
+  <script defer src="./export/png-export.js?v=1"></script>
 </head>
 <body>
+  <noscript>请启用 JavaScript，阅读并确认免责声明后再使用。</noscript>
+  <div id="workspace" hidden inert>
   <header>
     <div class="brand">
       <svg viewBox="0 0 36 38" class="logo" aria-hidden="true">
@@ -58,11 +66,11 @@
     </nav>
     <section id="stage" aria-label="交互式三维预览">
       <canvas id="viewer" aria-label="拖动旋转，指向目标后用滚轮或双指缩放，右键拖动平移"></canvas>
-      <div id="divider" hidden><span>基准</span><span>当前</span></div>
+      <div id="divider" hidden><span>术前基础<small id="beforeGirth"></small></span><span><b id="afterLabel">当前</b><small id="afterGirth"></small></span></div>
       <div class="scene-head">
         <div class="caption">
-          <h1>体表预览</h1><span>FEBio 离线插值</span>
-          <button id="xray" type="button" role="switch" aria-checked="false" aria-label="假体透视" title="在实体表面显示假体的估计位置和形状" hidden>假体透视<i aria-hidden="true"></i></button>
+          <h1>体表预览</h1>
+          <button id="xray" type="button" role="switch" aria-checked="false" aria-label="假体透视" aria-description="站立位透视，胸壁位置为估计" title="在实体表面显示假体的估计位置和形状，胸壁位置为估计" hidden>假体透视<i aria-hidden="true"></i></button>
         </div>
         <div class="segments" id="display" aria-label="渲染模式">
           <button data-display="solid" aria-pressed="true" title="实体"><i data-icon="solid"></i>实体</button>
@@ -93,18 +101,18 @@
         <output id="zoom">100%</output>
       </div>
     </section>
-    <aside>
+    <aside aria-labelledby="panelName">
       <div class="panel-title">
-        <h2 id="panelName">胸部</h2>
+        <h2 id="panelName" tabindex="-1">胸部</h2>
         <button id="shapeHints" type="button" aria-pressed="true" hidden>部位虚线</button>
-        <button id="clear"><i data-icon="reset"></i>重置本组</button>
+        <button id="clear" type="button"><i data-icon="reset"></i><span>重置本组</span></button>
       </div>
       <div id="workflow" role="group" aria-label="胸部方案步骤" hidden></div>
       <div id="settings"></div>
-      <div id="constraint" hidden>局部形变已限幅，避免网格折叠。</div>
       <div id="stepActions" hidden>
-        <button id="previousStep">上一步</button>
-        <button id="nextStep" class="primary"></button>
+        <button id="previousStep" type="button">上一步</button>
+        <button id="nextStep" type="button" class="primary"></button>
+        <button id="savePngBtn" type="button" class="primary" aria-haspopup="dialog" hidden><i data-icon="download"></i>保存 PNG</button>
       </div>
     </aside>
   </main>
@@ -113,5 +121,72 @@
     <span id="stats"></span>
     <span class="hint"><i data-icon="mouse"></i>拖动旋转<span>·</span>指向缩放<span>·</span>右键平移</span>
   </footer>
+  <dialog id="pngDialog" aria-labelledby="pngTitle" aria-describedby="pngHint" closedby="any">
+    <form method="dialog" aria-labelledby="pngTitle">
+      <div class="png-heading">
+        <h1 id="pngTitle">保存 PNG 图片</h1>
+        <button type="submit" value="cancel" aria-label="关闭保存窗口">×</button>
+      </div>
+      <div class="png-layout">
+        <figure>
+          <div id="pngViewport" role="region" aria-label="待保存的图片预览">
+            <canvas id="pngPreview" role="img" aria-label="当前视角的模型效果图"></canvas>
+          </div>
+          <figcaption>
+            <span id="pngSize"></span>
+            <button id="pngInspect" type="button" aria-expanded="false" aria-controls="pngViewport"><i data-icon="expand"></i><span>放大</span></button>
+          </figcaption>
+        </figure>
+        <fieldset>
+          <legend>图片内容</legend>
+          <p id="pngHint">保留当前视角和渲染模式。不勾选时只保存画面。</p>
+          <label for="pngImplants">
+            <input type="checkbox" id="pngImplants" name="implants" autofocus>
+            <span>假体详细参数<small>左右侧品牌、系列、型号、外形、容量和尺寸</small></span>
+          </label>
+          <label for="pngChanges">
+            <input type="checkbox" id="pngChanges" name="changes">
+            <span>身体前后变化<small>对比术前与当前模型的上胸围、下胸围和围差</small></span>
+          </label>
+          <label for="pngGuides">
+            <input type="checkbox" id="pngGuides" name="guides">
+            <span>贴肤标注尺寸和围度<small>在模型上标出胸围线和胸廓尺寸</small></span>
+          </label>
+          <p id="pngWarning" role="status"></p>
+        </fieldset>
+      </div>
+      <div class="png-actions">
+        <span>仅在本机生成</span>
+        <button id="pngCancel" type="submit" value="cancel">取消</button>
+        <button id="pngDownload" type="submit" value="download" class="primary"><i data-icon="download"></i>下载 PNG</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="implantChart" aria-labelledby="chartTitle" closedby="any">
+    <div class="chart-tools">
+      <h2 id="chartTitle">假体图册</h2>
+      <div class="chart-tabs" role="group" aria-label="预览内容">
+        <button type="button" id="chartMatrix">尺寸表</button>
+        <button type="button" id="chartPhoto">产品图</button>
+      </div>
+      <div class="chart-zoom" role="group" aria-label="缩放预览">
+        <button type="button" id="chartMinus" aria-label="缩小"><i data-icon="minus"></i></button>
+        <button type="button" id="chartReset" aria-label="重置缩放" title="重置缩放">100%</button>
+        <button type="button" id="chartPlus" aria-label="放大"><i data-icon="plus"></i></button>
+      </div>
+      <button type="button" id="chartClose" aria-label="关闭图册" autofocus>×</button>
+    </div>
+    <div class="chart-options">
+      <select id="chartFamily" aria-label="浏览假体系列"></select>
+      <div id="chartSelection"></div>
+      <span id="chartUnits">尺寸 mm · 容量 cc</span>
+    </div>
+    <div id="chartView" tabindex="0" role="region" aria-labelledby="chartTitle"></div>
+    <div class="chart-notes">
+      <span id="chartSource"></span>
+      <a id="chartOfficial" target="_blank" rel="noopener noreferrer"></a>
+    </div>
+  </dialog>
+  </div>
 </body>
 </html>

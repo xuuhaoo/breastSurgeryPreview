@@ -1,0 +1,151 @@
+#pngDialog {
+  --pad:clamp(14px,3vw,24px);
+  --text-secondary:#b1bfd0;
+  inline-size:min(60rem,100% - 24px);
+  max-inline-size:none;
+  max-block-size:calc(100dvh - 24px);
+  background:#161d26;
+  color:inherit;
+  border:1px solid #394554;
+  border-radius:16px;
+  padding:0;
+  box-shadow:0 26px 100px #0007;
+  container:png / inline-size;
+}
+#pngDialog:modal {overscroll-behavior:contain}
+#pngDialog::backdrop {background:#030710b8;overflow:hidden;overscroll-behavior:contain}
+#pngDialog form {display:flex;flex-direction:column;max-block-size:calc(100dvh - 26px)}
+#pngDialog button {min-block-size:48px;min-inline-size:48px;font-size:1rem}
+#pngDialog .png-heading,#pngDialog .png-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding-inline:var(--pad);
+}
+#pngDialog .png-heading {justify-content:space-between;padding-block:6px}
+#pngTitle {font-size:1.32rem;letter-spacing:normal}
+#pngDialog .png-heading button {font-size:1.65rem;line-height:1;margin-inline-end:-10px}
+#pngDialog .png-layout {
+  display:grid;
+  grid-template-columns:minmax(0,1.22fr) minmax(0,1fr);
+  /* When the dialog stacks, scroll the content instead of shrinking
+     the first row below its preview and caption. */
+  grid-auto-rows:max-content;
+  align-items:center;
+  gap:var(--pad);
+  padding:4px var(--pad) var(--pad);
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+}
+#pngDialog figure {
+  margin:0;
+  display:grid;
+  grid-template-rows:minmax(0,1fr) auto;
+  align-self:stretch;
+  contain:size;
+  min-block-size:clamp(292px,42dvh,374px);
+  min-inline-size:0;
+  background:#0d121a;
+  border:1px solid #323d4c;
+  border-radius:10px;
+}
+#pngViewport {min-block-size:0;min-inline-size:0;border-radius:9px 9px 0 0}
+#pngPreview {display:block;inline-size:100%;block-size:100%;object-fit:contain}
+#pngDialog figcaption {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px;
+  font-size:.9rem;
+  font-variant-numeric:tabular-nums;
+  color:var(--text-secondary);
+  padding-inline:12px 4px;
+  border-block-start:1px solid var(--edge);
+}
+#pngSize {text-wrap:balance}
+#pngDialog #pngInspect {padding-inline:8px;gap:5px;font-size:inherit;color:var(--accent);min-block-size:44px}
+#pngInspect i svg {inline-size:15px}
+#pngViewport:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#pngDialog fieldset {border:0;margin:0;padding:0;min-inline-size:0}
+#pngDialog legend {font-size:1.07rem;font-weight:600;padding:0}
+#pngDialog :is(p,small,.png-actions span) {font-size:.9rem;line-height:1.55;color:var(--text-secondary)}
+#pngHint {margin-block:5px 13px}
+#pngDialog label {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-block-size:48px;
+  padding:10px 12px;
+  background:#1e2732;
+  border:1px solid #354251;
+  border-radius:9px;
+  cursor:pointer;
+  font-weight:550;
+}
+#pngDialog label + label {margin-block-start:9px}
+#pngDialog label:hover {border-color:#617488}
+#pngDialog label:has(:checked) {background:var(--tint);border-color:#4aac9e}
+#pngDialog label small {display:block;font-weight:400;margin-block-start:2px}
+#pngDialog input {flex:none;margin:0;inline-size:1.3em;block-size:1.3em;cursor:pointer;accent-color:var(--accent)}
+#pngDialog #pngWarning:not(:empty) {color:var(--measure-amber);margin-block-start:10px}
+#pngDialog .png-actions {border-block-start:1px solid #323d4c;padding-block:12px}
+#pngDialog .png-actions span {margin-inline-end:auto}
+#pngCancel {padding-inline:1rem}
+@container png (inline-size < 46rem) {
+  #pngDialog .png-layout {grid-template-columns:minmax(0,1fr);gap:14px}
+  #pngDialog figure {min-block-size:0;contain:none;grid-template-rows:clamp(115px,25dvh,240px) auto}
+  #pngDialog label {padding:9px 10px}
+  #pngDialog .png-actions {padding-block:8px}
+}
+@container png (inline-size < 24rem) {
+  #pngDialog .png-actions {justify-content:flex-end}
+  #pngDialog .png-actions span {font-size:.83rem}
+  #pngDialog :is(#pngDownload,#pngCancel) {padding-inline:8px}
+  #pngDialog figcaption {font-size:.83rem;padding-inline-start:8px}
+  #pngInspect i {display:none}
+}
+@media (max-height:650px) {
+  #pngDialog {--pad:12px}
+  #pngDialog .png-heading {padding-block:2px}
+  #pngDialog .png-layout {padding-block:0 8px;gap:9px}
+  #pngDialog .png-actions {padding-block:5px}
+  #pngDialog label {padding:4px 8px;gap:8px;min-block-size:44px}
+  #pngDialog label + label {margin-block-start:5px}
+  #pngDialog .png-layout :is(p,small) {font-size:.86rem;line-height:1.4}
+  #pngHint {margin-block:2px 7px}
+  #pngDialog label small {margin-block-start:0}
+}
+@media (max-height:650px) and (max-width:539px) {
+  #pngDialog figure {grid-template-rows:clamp(90px,20dvh,155px) auto}
+}
+/* A rotated phone has enough width for a separate preview. Keep it
+   visible as the options scroll, including a possible export error. */
+@media (max-height:540px) and (min-width:540px) {
+  #pngDialog .png-layout {grid-template-columns:minmax(0,1fr) minmax(21rem,1.12fr)}
+  #pngDialog figure {
+    position:sticky;
+    top:0;
+    align-self:start;
+    contain:size;
+    grid-template-rows:minmax(0,1fr) auto;
+    min-block-size:0;
+    block-size:clamp(145px,100dvh - 148px,320px);
+  }
+  #pngDialog figcaption {font-size:.83rem;padding-inline-start:7px}
+  #pngDialog #pngInspect {padding-inline:6px}
+}
+@media (max-height:355px) {
+  #pngDialog .png-layout {padding-block-end:3px}
+  #pngDialog legend {line-height:1.3}
+  #pngDialog label {padding-block:3px;line-height:1.28}
+  #pngHint {margin-block:0 4px}
+}
+#pngDialog .png-layout:has(#pngInspect[aria-expanded=true]) {grid-template-columns:minmax(0,1fr)}
+#pngDialog figure:has(#pngInspect[aria-expanded=true]) {
+  grid-template-rows:minmax(0,1fr) auto;
+  min-block-size:0;
+  block-size:clamp(116px,100dvh - 212px,65rem);
+}
+#pngViewport[tabindex] {overflow:auto;overscroll-behavior:contain}
+#pngViewport[tabindex] #pngPreview {block-size:auto;min-block-size:100%}

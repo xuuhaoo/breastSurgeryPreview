@@ -6,7 +6,7 @@ const {resolve}=require('node:path');
 const {meta,evaluate,implantReview:r,audit,createGeometryEditor}=require('./model.cjs');
 const {clearance,increase,obstruction}=require('./volume-check.cjs');
 const original=require('../docs/initial-restrictions.json');
-const file=resolve(__dirname,'../assets/recheck.js');
+const file=resolve(__dirname,'../assets/review/recheck.js');
 const sides=['left','right'];
 const round=(x,n=3)=>x==null?null:+x.toFixed(n);
 

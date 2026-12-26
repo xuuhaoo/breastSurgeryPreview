@@ -32,4 +32,17 @@ function unloaded(plan,kind) {
   assert.equal(buffer.byteLength,12*meta.vertices);
   return {girth,buffer,restStamp:topology+implantReview.checksum(new Float32Array(buffer),1e6)};
 }
-module.exports={condition,kinds,unloaded};
+// Synthetic deeper torso with a measured base. Deliberately use the same
+// rest surface across the width sweep, including both sides of equality.
+function rimPlan(code,baseMM=150) {
+  const plan=implantReview.plan(code);
+  Object.assign(plan.values,{bust:109,under:89});
+  for (const side of ['left','right']) {
+    plan.values[side+'_baseWidth']=baseMM/10;
+    plan.values[side+'_support']=5;
+    plan.values[side+'_spread']=55;
+    plan.tissue[side]='mixed';
+  }
+  return plan;
+}
+module.exports={condition,kinds,unloaded,rimPlan};

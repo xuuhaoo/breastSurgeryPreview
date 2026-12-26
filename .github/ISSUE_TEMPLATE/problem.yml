@@ -1,0 +1,54 @@
+name: 反馈问题
+description: 附上可复现的示例方案，说明遇到的问题和希望看到的结果。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这是公开仓库。附件选中后就可能上传，提交前请先检查文件。**
+        请用虚拟尺寸复现问题。不要上传真实个人或患者的测量数据、身体照片、姓名或联系方式。
+
+        1. 在[编辑器](https://xuuhaoo.github.io/breastSurgeryPreview/)中用示例参数重现问题。
+        2. 点顶部 **方案 → 保存方案**，得到 `.json` 文件。用 **方案 → 打开方案** 确认能复现。
+        3. 用一句话写标题，例如「切换右侧型号后，左侧尺寸也改变了」。下方附上方案，截图可选。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 哪一步出了什么问题？请分别写出实际表现和预期结果。
+      placeholder: |
+        实际表现
+        预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开方案开始，按顺序说明操作。涉及轮廓或显示时，请写明观察角度、缩放和透视开关。
+      placeholder: |
+        1. 打开所附方案，进入「选择假体」
+        2. 选择「右侧」，查找并选中 ERSD-300Q
+        3. 进入「效果呈现」，从正面打开假体透视
+    validations:
+      required: true
+  - type: upload
+    id: plan
+    attributes:
+      label: 复现用的示例方案
+      description: 请上传编辑器保存的 .json 文件。上传前请确认内容和文件名都可以公开。
+    validations:
+      required: true
+      accept: ".json"
+  - type: upload
+    id: screenshots
+    attributes:
+      label: 问题截图
+      description: 可附示例模型的截图，标出异常位置。请裁掉无关窗口和个人信息。
+    validations:
+      required: false
+      accept: ".png,.jpg,.jpeg,.webp"
+  - type: input
+    id: environment
+    attributes:
+      label: 设备和浏览器
+      placeholder: 例如 macOS + Chrome，或 iPhone + Safari

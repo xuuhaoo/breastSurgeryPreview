@@ -145,7 +145,8 @@ const implantReview=(()=>{
           || Object.keys(values).some(k=>!Object.hasOwn(standard,k))
           || Object.values(state.tissue??{}).some(x=>x!=='unknown')) return result;
       if (snapshot(meta,code,result).stamp===record.stamp) return result;
-      return {...restore(meta,result,record),restored:true};
+      const restored=restore(meta,result,record);
+      return {...restored,previewGuides:editor.restoredGuides(restored),restored:true};
     };
   }
 

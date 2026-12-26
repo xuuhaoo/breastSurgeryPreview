@@ -1,0 +1,116 @@
+/* Keep the editor's existing grid and the reports' normal document flow. */
+#workspace:not([hidden]) {display:contents}
+#consentGate {
+  position:fixed;
+  inset:0;
+  display:grid;
+  place-items:center;
+  padding:16px;
+  overflow:auto;
+  background:radial-gradient(ellipse at 50% 35%,#273846 0%,#141d27 60%,#0e141c 100%);
+  color:#ecf2fa;
+  font:15px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+#disclaimerDialog {
+  margin:auto;
+  width:min(490px,calc(100% - 32px));
+  max-width:none;
+  max-height:calc(100vh - 32px);
+  max-height:calc(100dvh - 32px);
+  padding:clamp(20px,4vw,30px);
+  border:1px solid #3d4b5a;
+  border-radius:18px;
+  background:#19212b;
+  color:inherit;
+  box-shadow:0 24px 90px #04090f80;
+  overscroll-behavior:contain;
+  overflow:auto;
+}
+#disclaimerDialog::backdrop {
+  background:#050b1226;
+  overflow:hidden;
+  overscroll-behavior:contain;
+}
+#consentGate .notice-brand {
+  display:flex;
+  align-items:center;
+  gap:9px;
+  color:#75e6d7;
+  font-size:14px;
+  font-weight:600;
+}
+#consentGate svg {fill:#60e0cf12;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
+#disclaimerTitle,#consentHold strong {
+  display:block;
+  margin:18px 0 12px;
+  font-size:24px;
+  line-height:1.4;
+  letter-spacing:.02em;
+  color:#f3f7fb;
+}
+#disclaimerTitle:focus {outline:none}
+#consentGate p {margin:0;color:#d5dfe9;line-height:1.75}
+#disclaimerText p+p {margin-top:12px}
+#disclaimerText strong {display:inline-block;color:#fff}
+#consentGate #consentHint {
+  margin-top:20px;
+  padding-top:15px;
+  border-top:1px solid #35404e;
+  font-size:13px;
+  line-height:1.65;
+  color:#aebed0;
+}
+#consentGate .notice-actions {display:flex;justify-content:flex-end;gap:12px;margin-top:22px}
+#consentGate button {
+  min-height:44px;
+  border-radius:9px;
+  padding:9px 18px;
+  border:1px solid #465669;
+  line-height:1.45;
+  font-family:inherit;
+  font-size:14px;
+  font-weight:600;
+  background:transparent;
+  color:#dae4ee;
+  white-space:normal;
+}
+#consentGate button:focus-visible {outline:2px solid #75e6d7;outline-offset:3px}
+#consentGate button:enabled:hover {background:#273341}
+#consentGate :is(#acceptDisclaimer,#readDisclaimer) {color:#082d2b;background:#62e0cf;border-color:transparent}
+#consentGate :is(#acceptDisclaimer,#readDisclaimer):enabled:hover {background:#82ecdd}
+#consentHold {text-align:center}
+#consentHold #readDisclaimer {margin:20px auto}
+#consentStorageNotice {
+  position:fixed;
+  z-index:100;
+  bottom:18px;
+  left:50%;
+  transform:translateX(-50%);
+  width:max-content;
+  max-width:calc(100vw - 32px);
+  padding:10px 15px;
+  border:1px solid #465669;
+  border-radius:8px;
+  background:#1b2632;
+  color:#e0edf6;
+  pointer-events:none;
+}
+@media (max-width:440px),(max-height:470px) {
+  #disclaimerDialog {padding:18px;width:min(490px,calc(100% - 24px));max-height:calc(100dvh - 24px)}
+  #disclaimerTitle {margin:10px 0 8px;font-size:21px}
+  #consentGate p {font-size:14px;line-height:1.65}
+  #consentGate #consentHint {margin-top:14px;padding-top:12px}
+  #consentGate .notice-actions {margin-top:16px;gap:8px}
+  #consentGate button {padding:8px 12px}
+}
+@media (max-width:360px) {
+  #consentGate .notice-actions {display:grid;grid-template-columns:2fr 3fr}
+  #consentGate .notice-actions button {padding-inline:4px}
+}
+@media (max-height:380px) {
+  #disclaimerDialog {padding-block:14px}
+  #consentGate .notice-brand {display:none}
+  #disclaimerTitle {margin-top:0}
+  #consentGate #consentHint {margin-top:10px;padding-top:8px}
+  #consentGate .notice-actions {margin-top:12px}
+}

@@ -1,7 +1,7 @@
 // Run with playwright-core and Chrome. Write contact sheets outside the site.
 const {chromium}=require('playwright-core');
 const {resolve}=require('node:path');
-const {pathToFileURL}=require('node:url');
+const {openPage}=require('../tools/open-page.cjs');
 const {writeFileSync,mkdirSync}=require('node:fs');
 const assert=require('node:assert/strict');
 const {measureSurface,surfaceFailures}=require('../tools/surface-check.cjs');
@@ -69,7 +69,7 @@ function sheet() {
   try {
     const page=await browser.newPage({viewport:{width:1120,height:780}});
     page.on('pageerror',error=>failures.push(error.message));
-    await page.goto(pathToFileURL(resolve(__dirname,'../index.html')).href);
+    await openPage(page);
     await page.waitForSelector('#status.ready');
     // Exercise the same-series fallback with and without a one-sided
     // coverage conflict. Trials must leave measurements and history alone.

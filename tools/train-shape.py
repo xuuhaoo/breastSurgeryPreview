@@ -122,6 +122,6 @@ if __name__ == '__main__':
     layers = [pack(torch.cat([layer.weight, layer.bias[:, None]], dim=1))
               for layer in network if isinstance(layer, nn.Linear)]
     data = {'mapping': pack(mapping), 'basis': pack(basis), 'layers': layers}
-    path = Path(__file__).resolve().parents[1] / 'assets' / 'shape.js'
+    path = Path(__file__).resolve().parents[1] / 'assets' / 'model' / 'shape.js'
     path.write_text('// Generated from synthetic surfaces by tools/train-shape.py\n'
                     'const shapeModel=' + json.dumps(data, separators=(',', ':')) + ';\n')

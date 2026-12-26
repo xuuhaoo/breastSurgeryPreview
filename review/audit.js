@@ -1,6 +1,6 @@
 // Static report mode. No WebGL context, patient plans or network connection
 // are needed to compare all of the captured catalogue views.
-(()=>{
+siteConsent.then(()=>{
   const $=id=>document.getElementById(id);
   const {order,grade,reasons}=implantReview;
   const groups=new Map(implantCatalog.flatMap(g=>g.sizes.map(row=>[row[0],{...g,row}])));
@@ -20,7 +20,7 @@
     const {code,brand,name,shape,width,height,projection,volume,check}=m;
     const group=status(m);
     const wide=wider.has(code), q=wide?check.wide:check;
-    const url='./index.html?review='+encodeURIComponent(code)+(wide?'&wide=1':'');
+    const url='../index.html?review='+encodeURIComponent(code)+(wide?'&wide=1':'');
     const article=document.createElement('article');
     article.dataset.code=code;
     const note=[];
@@ -41,8 +41,8 @@
       '<div class="actions"><button type="button" class="pick" aria-pressed="'+checked+'">'+(checked?'移出对比':'加入对比')+'</button>'+
       '<a href="'+url+'" target="_blank" rel="noopener">三维核对 ↗</a></div></div>'+
       '<div class="image"><a class="scene" href="'+url+'" target="_blank" rel="noopener">'+
-      '<img width="1020" height="2928" alt="'+code+(wide?' 宽体型测试':' 默认曲线体型')+'的正面、45 度和侧面轮廓" src="./docs/previews/'+
-      Math.floor(q.tile/12)+'.webp?v=review3" style="top:'+(-100*(q.tile%12))+'%">'+
+      '<img width="1020" height="2928" alt="'+code+(wide?' 宽体型测试':' 默认曲线体型')+'的正面、45 度和侧面轮廓" src="../docs/previews/'+
+      Math.floor(q.tile/12)+'.webp?v=review4" style="top:'+(-100*(q.tile%12))+'%">'+
       '<b>正面</b><b>斜面 45°</b><b>侧面 90°</b></a></div></div>'+
       (note.length?'<div class="note"><span class="'+(q.issues.length?'attention':'')+'">'+note.join(' · ')+'</span>'+
         (check.wide?'<button type="button" class="wide">'+(wide?'返回默认体型':'查看宽体型复测')+'</button>':'')+'</div>':'')+
@@ -166,4 +166,4 @@
       if (before!==[...book.values()].map(x=>x.time).join()) draw();
     });
   }).catch(()=>{});
-})();
+});

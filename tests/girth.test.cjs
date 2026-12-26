@@ -7,13 +7,13 @@ const {runInNewContext} = require('node:vm');
 const {gunzipSync} = require('node:zlib');
 
 const load = (file, key) => runInNewContext(readFileSync(join(__dirname, '..', file), 'utf8')+'\n'+key);
-const meta = JSON.parse(gunzipSync(Buffer.from(load('assets/body.js', 'bodyArchive'), 'base64')));
-meta.catalog = load('assets/catalog.js', 'implantCatalog');
-meta.shape = load('assets/shape.js', 'shapeModel');
-meta.febio = JSON.parse(gunzipSync(Buffer.from(load('assets/febio.js', 'febioArchive'), 'base64')));
-meta.implantTuning = load('assets/implant-tuning.js','implantTuning');
+const meta = JSON.parse(gunzipSync(Buffer.from(load('assets/model/body.js', 'bodyArchive'), 'base64')));
+meta.catalog = load('assets/catalog/catalog.js', 'implantCatalog');
+meta.shape = load('assets/model/shape.js', 'shapeModel');
+meta.febio = JSON.parse(gunzipSync(Buffer.from(load('assets/model/febio.js', 'febioArchive'), 'base64')));
+meta.implantTuning = load('assets/model/implant-tuning.js','implantTuning');
 const {createGeometryEditor,implantSection,implantProfile} = runInNewContext(
-  ['mechanics.js','tissue.js','contact.js','geometry.js'].map(name=>readFileSync(join(__dirname,'..',name),'utf8')).join('\n')+
+  ['model/mechanics.js','model/tissue.js','model/contact.js','model/geometry.js'].map(name=>readFileSync(join(__dirname,'..',name),'utf8')).join('\n')+
   '\n({createGeometryEditor,implantSection,implantProfile})');
 const evaluate = createGeometryEditor(meta);
 const curve = {body_000:-1, body_001:1.4};

@@ -4,7 +4,7 @@ const {resolve}=require('node:path');
 const original=require('../docs/initial-restrictions.json');
 const {existsSync,mkdirSync,readFileSync,writeFileSync}=require('node:fs');
 const {meta,evaluate,confirmed,implantReview:r,implantSection}=require('./model.cjs');
-const {surfaceFailures}=require('./surface-check.cjs');
+const {surfaceFailures,renderRevision}=require('./surface-check.cjs');
 const {projectionFailures}=require('./contour-check.cjs');
 const {shapeFailures,controlShape}=require('./shape-check.cjs');
 const {clearance,shellVolume,increase}=require('./volume-check.cjs');
@@ -14,7 +14,8 @@ const round=(x,places=3)=>Number.isFinite(x)?Number(x.toFixed(places)):null;
 function measure(code,wide,record,result) {
   const snap=r.snapshot(meta,code,result);
   if (record.code!==code || record.wide!==wide || record.eligible!==snap.eligible ||
-      record.stamp!==snap.stamp || record.restStamp!==snap.restStamp || record.revision!==7) throw Error('请重新渲染 '+code);
+      record.stamp!==snap.stamp || record.restStamp!==snap.restStamp || record.revision!==renderRevision)
+    throw Error('请重新渲染 '+code);
   if (!wide && confirmed[code] && confirmed[code].stamp!==snap.stamp) throw Error('已锁定的轮廓发生变化 '+code);
   const {surface}=record;
   if (!surface.visualStamp || record.projection?.stamp!==surface.visualStamp ||
@@ -94,7 +95,7 @@ async function sheets(paths,dir=resolve(root,'docs/previews')) {
 }
 
 async function publish(dir,allow) {
-  const file=resolve(root,'assets/audit.js');
+  const file=resolve(root,'assets/review/audit.js');
   const {previous,protocol}=existsSync(file)?Function(readFileSync(file,'utf8')+
     ';return {previous:implantAudit,protocol:typeof implantAuditProtocol==="string"?implantAuditProtocol:"curve-20-v1"}')():{previous:{}};
   // A review protocol change invalidates every preoperative fingerprint.
