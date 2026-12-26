@@ -154,6 +154,23 @@ test('术前零次，普通、薄覆盖、联合接触和失败回退每个植�
   assert.deepEqual(rejected.records[0].stages,[...regular,'contact']);
 });
 
+test('薄覆盖外缘按局部层厚减弱曲率修正，不重做组织扩散或牺牲包覆与体积',()=>{
+  const code='334-1509';
+  const measured={right_upper_skin:1.5,right_upper_fat:9,right_upper_gland:7.5,right_upper_retroFat:2};
+  for (const [thickness,readings,passes] of [[8,{},16],[14,{},8],[20,{},0],[48,{},0],[8,measured,0]]) {
+    const state=single(code,{right_support:0,right_tissueThickness:thickness,...readings},'right');
+    const {q,records,active}=trace(state);
+    const a=q.anatomy.right,m=a.mechanics;
+    assert.deepEqual(active,[true]);
+    assert.deepEqual(records.map(x=>x.stages),[['transport','relax','contact']]);
+    assert.equal(m.diffusion.rimPasses,passes);
+    assert.ok(m.contactFit && !a.implant.outOfBounds && clearance(q.buffer,a).covered);
+    near(increase(q),m.target,.1);
+    near(m.diffusion.parts[0].cc,m.Vg*m.Jg);
+    near(m.diffusion.parts[1].cc,m.Vf*m.Jf);
+  }
+});
+
 test('弯曲前后同一截面的前后壁差不变，弧顶和轴向凸度保持',()=>{
   for (const code of ['354-1708','354-8007','ERSM-400Q','334-1409']) {
     const q=evaluate(r.plan(code));

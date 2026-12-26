@@ -5,12 +5,15 @@ const implantContact=(()=>{
   const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
   const dot=(x,y)=>x[0]*y[0]+x[1]*y[1]+x[2]*y[2];
   const cross=(x,y)=>[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+  const clearance=4;
+  const frontDepth=(model,row,u,x,y)=>
+    model.projection*(.09+.91*row.front*(1-u*u)**model.exponent)-implantBend(model,x,y);
 
   // The front of every intersected triangle must cover the shell. Checking
   // only the outermost hit can mask a second surface across the return arc.
   // The sweep includes the exact legacy stencil and its lateral safety strip.
   function sweep(frame,faces,model,sign,contact) {
-    const {width,height,projection,exponent,x:origin,yaw,pitch}=model;
+    const {width,height,x:origin,yaw,pitch}=model;
     const cos=Math.cos(yaw),sin=Math.sin(yaw),up=Math.cos(pitch),tilt=Math.sin(pitch);
     for(let h=0;h<=80;h++) {
       const t=Math.cos(h*Math.PI/80),section=implantSection(model,t);
@@ -31,7 +34,7 @@ const implantContact=(()=>{
           const c=(X-dy*(x-ax))/det;
           if(c<0||b+c>1)continue;
           const a=1-b-c;
-          const miss=z+4-(a*frame[p+2]+b*frame[q+2]+c*frame[r+2]);
+          const miss=z+clearance-(a*frame[p+2]+b*frame[q+2]+c*frame[r+2]);
           if(!contact(p,q,r,a,b,c,miss,x,y))return false;
           hit=true;
         }
@@ -39,7 +42,7 @@ const implantContact=(()=>{
       }
       for(let j=0;j<(section.width?113:1);j++){
         const u=Math.cos(Math.PI*j/112),x=u*width*section.width*.5;
-        const z=projection*(.09+.91*section.front*(1-u*u)**exponent)-implantBend(model,x,y);
+        const z=frontDepth(model,section,u,x,y);
         if(sign*(1000*origin+cos*x+sin*(tilt*y+up*z))<=0 || !ray(x,z))return false;
         if(sign*x>.3*width && !ray(x+sign*2,z))return false;
       }
@@ -171,7 +174,7 @@ const implantContact=(()=>{
         layer=tissueDiffusion.thickness(field,sign*x,y);
         if (field.fraction<1) layer=field.skin+(layer-field.skin)*field.fraction;
       }
-      return add(i,j,k,a,b,c,miss+.14+Math.max(0,layer-4),.06);
+      return add(i,j,k,a,b,c,miss+.14+Math.max(0,layer-clearance),.06);
     });
     if(!rays)return;
     // Measured layers are independent lower bounds in addition to the
@@ -183,8 +186,7 @@ const implantContact=(()=>{
         if(!row.width)continue;
         const u=2*frame[p]/(model.width*row.width);
         if(Math.abs(u)>=1)continue;
-        const z=model.projection*(.09+.91*row.front*(1-u*u)**model.exponent)
-          -implantBend(model,frame[p],frame[p+1]);
+        const z=frontDepth(model,row,u,frame[p],frame[p+1]);
         const miss=z+loadedMin-frame[p+2];
         if(check?miss>0:!add(index[p],n,n,1,0,0,miss+.01))return false;
       }
@@ -234,7 +236,26 @@ const implantContact=(()=>{
       const u=frame[r]-frame[p],v=frame[r+1]-frame[p+1],w=frame[r+2]-frame[p+2];
       return [y*w-z*v,z*u-x*w,x*v-y*u];
     }
-    const passes=mechanics.diffusion.contactPasses;
+    // A spherical patch of radius R has normal sag |edge|²/(2R).
+    // Only relax the excess over that sag on the lateral shoulder.
+    // R and the bounded 0.55 mm step are numerical shape parameters.
+    // Contact and measured thickness are reprojected after relaxation.
+    function rimStep(p,near,curvature) {
+      if (curvature>=0) return 0;
+      const x=frame[p],y=frame[p+1],u=2*x/model.width,v=2*y/model.height;
+      const taper=smooth((sign*u+.05)/.35)*smooth((1-Math.hypot(u,v))/.25);
+      if (!taper) return 0;
+      const row=implantSection(model,v);
+      if (Math.abs(u)>=row.width) return 0;
+      let d2=0;
+      for (const q of near) for (let k=0;k<3;k++) d2+=(frame[q+k]-frame[p+k])**2;
+      const excess=Math.min(0,curvature+d2/near.length/(2*.38*model.width));
+      if (!excess) return 0;
+      const freeGap=frame[p+2]-frontDepth(model,row,u/row.width,x,y)-clearance;
+      return .55*taper*smooth(freeGap/Math.max(2,mechanics.transfer))*excess/Math.sqrt(1+excess*excess);
+    }
+    const {contactPasses,rimPasses}=mechanics.diffusion;
+    const passes=contactPasses+rimPasses;
     for (let pass=0;pass<passes;pass++) {
       normal.fill(0);step.fill(0);
       for (let i=0;i<faces.length;i+=3) {
@@ -252,10 +273,16 @@ const implantContact=(()=>{
           normal[p+k]/=l;step[p+k]/=near.length;
           curvature+=normal[p+k]*step[p+k];
         }
-        const rate=.45*f/Math.sqrt(1+(.45*curvature/2.5)**2);
-        for (let k=0;k<3;k++) {
-          step[p+k]=rate*(.55*step[p+k]+.45*curvature*normal[p+k]);
-          flux+=normal[p+k]*step[p+k]*l/6000;
+        if (pass>=contactPasses) {
+          const change=f*rimStep(p,near,curvature);
+          for (let k=0;k<3;k++) step[p+k]=change*normal[p+k];
+          flux+=change*l/6000;
+        } else {
+          const rate=.45*f/Math.sqrt(1+(.45*curvature/2.5)**2);
+          for (let k=0;k<3;k++) {
+            step[p+k]=rate*(.55*step[p+k]+.45*curvature*normal[p+k]);
+            flux+=normal[p+k]*step[p+k]*l/6000;
+          }
         }
         area+=f*l/6000;
       }

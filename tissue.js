@@ -68,11 +68,14 @@ const tissueDiffusion=(()=>{
       smooth((ratio-.42)/.05));
     const slip=1-.5*thin*(1-shoulder);
     const contactPasses=22-Math.round(thin*(11-26*shoulder));
+    // In a second, one-sided bending step only excess convex curvature
+    // can recede. Use the local cover, including any upper measurements.
+    const rimPasses=Math.round(16*smooth((20-layers.upper.effective)/12));
     // The ordinary clearance solve has no contact relaxation. A thick
     // upper layer needs more weight on the neighbouring tangent plane.
     const transition=.06*smooth((layers.upper.effective-20)/28);
     return {parts,skin,heat,cx,cy,core,rx2:radius2('x2'),ry2:radius2('y2'),
-      fraction,passes,slip,contactPasses,transition};
+      fraction,passes,slip,contactPasses,rimPasses,transition};
   }
 
   function thickness(field,x,y) {

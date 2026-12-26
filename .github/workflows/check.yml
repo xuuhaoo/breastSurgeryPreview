@@ -2,17 +2,14 @@ name: Preview regression
 on: [push, pull_request]
 permissions:
   contents: read
-concurrency:
-  group: preview-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   geometry:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        suite: [commit, paired, left, right, tissue, tension, pocket, spread]
+        suite: [commit, paired, left, right, tissue, tension, pocket, spread, composition]
     env:
       JOBS: 2
     steps:

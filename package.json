@@ -10,7 +10,7 @@
     "test:mesh": "node --test tests/*.test.cjs && node tests/sensitivity.cjs && node tests/unilateral.cjs",
     "test:browser": "node tests/contours.cjs && node tests/loaded.cjs && node tests/preview.cjs && node tests/review.cjs",
     "test:surfaces": "npm run test:paired && npm run test:left && npm run test:right",
-    "test:variations": "npm run test:tissue && npm run test:tension && npm run test:pocket && npm run test:spread",
+    "test:variations": "npm run test:tissue && npm run test:tension && npm run test:pocket && npm run test:spread && npm run test:composition",
     "test:paired": "node tests/catalog.cjs",
     "test:left": "node tests/catalog.cjs left",
     "test:right": "node tests/catalog.cjs right",
@@ -18,6 +18,7 @@
     "test:tension": "node tests/catalog.cjs tension",
     "test:pocket": "node tests/catalog.cjs pocket",
     "test:spread": "node tests/catalog.cjs spread",
+    "test:composition": "node tests/catalog.cjs composition",
     "test:contours": "node --test tests/contours.test.cjs tests/diffusion.test.cjs && node tests/contours.cjs && node tests/loaded.cjs",
     "test:watch": "node tools/watch.cjs",
     "hooks": "git config --local core.hooksPath .githooks"

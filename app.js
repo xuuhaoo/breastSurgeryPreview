@@ -2603,12 +2603,12 @@ function patientControls() {
     // Scenario presets only. Ultrasound layers override inferred composition.
     for (const s of sides()) {
       state.tissue[s]=key;
-      state.values[s+'_spread']={unknown:50,glandular:35,mixed:50,fatty:65}[key];
+      state.values[s+'_spread']=standingMechanics.preset(key).spread;
     }
   }));
   tissue.insertAdjacentHTML('beforeend','<p>请依据医生已有评估记录。乳房含腺体、结缔组织和脂肪，外观和围度无法判定成分。未评估请选“未确定”。</p>');
   slider(tissue,['*_spread','形变分散程度',0,100,'%',1,50]);
-  tissue.insertAdjacentHTML('beforeend','<p>类型设置分散程度初值，并估计未测组织的腺体与脂肪比例。优先使用分层实测值。</p>');
+  tissue.insertAdjacentHTML('beforeend','<p>分散程度只调节形变范围。未测部分按类型估计腺体与脂肪比例，优先使用分层实测值。</p>');
 }
 
 function goToStep(key) {
@@ -2868,6 +2868,10 @@ function connectControls() {
       }
       const plan={values:next.values,refs:next.refs,tissue:next.tissue,
         coverageModes:next.coverageModes??{},markers:next.markers??{}};
+      // Old plans can specify the type without saving the spread slider.
+      // Match the preset button, preserving every explicit value, even 0.
+      for (const [s,kind] of Object.entries(plan.tissue))
+        plan.values[s+'_spread']??=standingMechanics.preset(kind).spread;
       // Validate before modifying history and render that same solve.
       const loaded=evaluate(plan);
       remember();

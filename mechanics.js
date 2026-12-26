@@ -5,6 +5,15 @@ const standingMechanics = (() => {
   const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
   const version='standing-3';
   const defaults=Object.freeze({settling:1, spread:1, roll:1, foldPasses:0, foldBand:21});
+  // The estimated share of unmeasured tissue and the UI spread setting
+  // are separate scenario inputs. Never interpret one as a measurement
+  // of the other. Users may change spread without changing composition.
+  const presets=Object.freeze({
+    glandular:Object.freeze({glandShare:.75,spread:35}),
+    fatty:Object.freeze({glandShare:.25,spread:65}),
+    mixed:Object.freeze({glandShare:.5,spread:50})
+  });
+  const preset=kind=>Object.hasOwn(presets,kind)?presets[kind]:presets.mixed;
 
   // The atlas deduplicates identical geometry across products. Only the
   // immutable reference solution is shared. Never tune a profile by block ID.
@@ -47,7 +56,7 @@ const standingMechanics = (() => {
     // Same near-incompressible bulk law as the offline material (K=E/.09).
     // The split only supplies a sensitivity contrast. Measured layers take
     // precedence; unknown portions are distributed using the chosen preset.
-    const glandShare=({fatty:.25,glandular:.75})[tissue]??.5;
+    const {glandShare}=preset(tissue);
     let Vg=0,Vf=0,skin=0;
     for (const layer of Object.values(region.layers)) {
       const t=layer.effective;
@@ -118,5 +127,5 @@ const standingMechanics = (() => {
       transfer:Math.sqrt(T*region.tissueThickness/E),
       target:clamp(equilibrium.target,0,cc)};
   }
-  return Object.freeze({version,recipes,solve});
+  return Object.freeze({version,recipes,solve,preset});
 })();

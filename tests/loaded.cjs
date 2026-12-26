@@ -127,6 +127,12 @@ async function sheet(rows) {
       const shape=await page.evaluate(measureShape,options);
       assert.deepEqual(shapeFailures(shape,options),[],id+' 受载轮廓');
       if (kind==='tissue' && (code==='ERSC-650Q' || shoulders.includes(code))) {
+        if (plan.values.right_tissueThickness===8 && ['334-1509','SHPX-790'].includes(code)) {
+          // A visible corner on the thin side used to measure 13.99°
+          // and 13.56° even though both met the general 15° limit.
+          const peak=Math.max(...report.oblique.map(view=>view.max));
+          assert.ok(peak<11.5,id+' 薄覆盖外侧尖折 '+peak+'°');
+        }
         // The thin side previously had a contact ridge at 215° / 60°
         // or 60° / -40°, outside the bottom and oblique views above.
         const surface=await page.evaluate(measureSurface,{name:id});
