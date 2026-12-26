@@ -3,18 +3,22 @@ const assert=require('node:assert/strict');
 const {meta,implantReview,evaluate}=require('../tools/model.cjs');
 const {increase,clearance}=require('../tools/volume-check.cjs');
 const {controlShape,shapeFailures}=require('../tools/shape-check.cjs');
-const {condition}=require('./conditions.cjs');
+const {condition,kinds,unloaded}=require('./conditions.cjs');
 let count=0,largest=0,gap=Infinity;
 for (const code of implantReview.order(meta.catalog)) {
-  for (const kind of ['tension','pocket','tissue']) for (const reverse of [false,true]) {
+  for (const kind of kinds) for (const reverse of [false,true]) {
     const {plan,sides}=condition(code,kind,reverse);
     const result=evaluate(plan);
     const [left,right]=sides.map(s=>result.anatomy[s]);
     const label=code+' '+kind+' '+sides.join(' / ');
     assert.ok(new Float32Array(result.buffer).every(Number.isFinite),label);
+    const before=unloaded(plan,kind);
+    assert.deepEqual(result.measurements[0],before.girth,label+' 术前围度');
+    assert.ok(Buffer.from(result.buffer,12*meta.vertices).equals(Buffer.from(before.buffer)),label+' 术前网格');
     const {mechanics:a}=left,{mechanics:b}=right;
     if (kind==='pocket') assert.ok(a.p>b.p,label);
     if (kind==='tension') assert.ok(a.p<b.p,label);
+    if (kind==='spread') assert.ok(a.diffusion.heat<b.diffusion.heat,label);
     if (kind==='tissue') assert.ok(left.layers.upper.loaded<right.layers.upper.loaded,label);
     for (const region of [left,right]) {
       assert.ok(!region.implant.outOfBounds,label+' 受限');
@@ -30,5 +34,5 @@ for (const code of implantReview.order(meta.catalog)) {
     count++;
   }
 }
-assert.equal(count,3048);
+assert.equal(count,4064);
 console.log('分侧敏感度复算 '+count+' 组通过，最小间隙 '+gap.toFixed(3)+' mm，最大封闭体积差 '+largest.toExponential(3)+' cc');

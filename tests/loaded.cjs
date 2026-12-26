@@ -8,7 +8,7 @@ const {pathToFileURL}=require('node:url');
 const {meta,evaluate,implantReview:r}=require('../tools/model.cjs');
 const {measureShape,shapeFailures}=require('../tools/shape-check.cjs');
 const {measureSurface,surfaceFailures}=require('../tools/surface-check.cjs');
-const {contours}=require('../tools/contour-check.cjs');
+const {contours,projectionFailures}=require('../tools/contour-check.cjs');
 const {rayCheck}=require('../tools/volume-check.cjs');
 const {condition}=require('./conditions.cjs');
 
@@ -19,11 +19,18 @@ for (const side of ['left','right']) {
   plan.refs={[side]:code};
   plans.push({code,plan,side});
 }
-// A rounded symmetric reference does not guarantee either orientation
-// of a thin/thick pair or a narrow/wide dissection on an irregular mesh.
+// Test both assignments of the observed ridges and the neighbouring
+// profiles that flattened when contact relaxation was increased uniformly.
+const shoulders=[
+  'ERSC-725Q','324-4600','354-4600','354-5009','SHPX-650','SHPX-700','SHPX-755','SHPX-790',
+  'TMPX-545','TMPX545C','334-1302','334-1455','334-1456','334-1459','334-1505',
+  '334-1506','334-1507','334-1509','334-1601','334-1607',
+  '350-8004BC','SMHX-775','354-4800'
+];
 for (const [kind,codes] of Object.entries({
-  tissue:['354-1708','354-8007','ERSM-525Q','ERSF-775Q','ERSC-650Q','THPX-570','334-1451'],
-  pocket:['354-5007','354-5001'],tension:['SHPX535C']
+  tissue:['354-1708','354-8007','ERSM-525Q','ERSF-775Q','ERSC-650Q','THPX-570','334-1451',...shoulders],
+  pocket:['354-5007','354-5001'],tension:['SHPX535C'],
+  spread:['ERSM-525Q','ERSC-475Q','THPX-545','334-1309']
 })) for (const code of codes) for (const reverse of [false,true]) {
   const {plan,sides}=condition(code,kind,reverse);
   plans.push({code,plan,kind,tag:kind+' '+sides.join(' / ')});
@@ -42,18 +49,7 @@ async function select(plan) {
 }
 
 function verify(report,id) {
-  assert.equal(report.medial.length,6);
-  assert.equal(report.oblique.length,10);
-  for (const {sign,pitch,peak,at,profile:p} of report.medial) {
-    const label=id+' '+pitch+'° '+sign;
-    assert.ok(p.every(Number.isFinite) && peak>34 && at>80 && at<118,label+' 中线或弧顶异常');
-    assert.ok(p[75]-p[40]>.10*peak,label+' 内侧平台');
-    for (let i=20;i<at-4;i++) assert.ok(p[i+4]>=p[i]-.1,label+' 弧顶内侧双峰');
-  }
-  for (const {yaw,pitch,max,count} of report.oblique) {
-    const label=id+' '+yaw+'° / '+pitch+'°';
-    assert.ok(count>=30&&max>0&&max<15,label+' 轮廓转角 '+max+'°');
-  }
+  assert.deepEqual(projectionFailures(report,{fixture:true}),[],id);
 }
 
 function capture() {
@@ -130,9 +126,9 @@ async function sheet(rows) {
       const options={unilateral:side,asymmetric:!!kind};
       const shape=await page.evaluate(measureShape,options);
       assert.deepEqual(shapeFailures(shape,options),[],id+' 受载轮廓');
-      if (code==='ERSC-650Q') {
-        // Excessive relaxation left a 17° contact ridge at 215° / 60°,
-        // outside the bottom and oblique views above.
+      if (kind==='tissue' && (code==='ERSC-650Q' || shoulders.includes(code))) {
+        // The thin side previously had a contact ridge at 215° / 60°
+        // or 60° / -40°, outside the bottom and oblique views above.
         const surface=await page.evaluate(measureSurface,{name:id});
         assert.deepEqual(surfaceFailures(surface),[],id+' 外上缘 '+JSON.stringify(surface.peaks));
       }

@@ -38,10 +38,14 @@ test('不规则网格扩散守恒三个分量的面积积分，不穿过固定�
 test('双组分扩散核在改变张力、腔隙和扩散程度后仍只分配压缩后的组织量',()=>{
   for (const code of ['ERSD-300Q','ERSC-725Q','354-1708']) {
     let previous;
-    for (const spread of [0,50,100]) {
+    for (const spread of [0,35,49,50,51,65,100]) {
       const plan=single(code,{left_spread:spread,left_upper_gland:10,left_upper_fat:6});
       const region=evaluate(plan).anatomy.left;
       const m=region.mechanics,f=m.diffusion;
+      const scale=f.heat/(Math.min(24,Math.max(2,m.transfer))**2);
+      assert.ok(scale>.75 && scale<1.25);
+      if (spread===50) near(scale,1);
+      if (spread===51 || spread===49) near((scale-1)/(spread/100-.5),1,.001);
       assert.ok(f.parts[0].x2<f.parts[1].x2 && f.parts[0].y2<f.parts[1].y2);
       for (const [i,part] of f.parts.entries()) {
         const integral=part.peak*Math.PI*Math.sqrt(part.x2*part.y2)/1000;

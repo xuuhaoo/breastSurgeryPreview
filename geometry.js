@@ -1286,7 +1286,7 @@ function createGeometryEditor(meta,{replayOriginal=false,legacyTransfer=false}={
     // Mesh density jumps at the upper outer pole. Weight each sample by
     // its area and physical distance, and move only along the normal.
     // Opposite-facing skin on the return arc must stay separate.
-    function fairTransition() {
+    function fairTransition(transition=0) {
       const blend=new Float32Array(n), lateral=new Float32Array(n);
       // A wide disc needs a continuous return from the outer pole into
       // the lower arc. The measured base is in cm, the shell in mm.
@@ -1336,7 +1336,7 @@ function createGeometryEditor(meta,{replayOriginal=false,legacyTransfer=false}={
           const radius2=((.049+.008*broad+.011*lateral[i]+.012*flank)/scale)**2;
           // Near the lateral return use both tangent planes equally. A
           // one-sided average on this sparse strip produces a sharp ridge.
-          const weight=legacyTransfer ? .355-.08*(broad+lateral[i]) : .355-.08*broad+.145*lateral[i];
+          const weight=legacyTransfer ? .355-.08*(broad+lateral[i]) : .355-.08*broad+.145*lateral[i]+transition;
           const curvature=weight+roll*(.53-weight);
           let mass=0, sum=0;
           for (let j=0;j<n;j++) {
@@ -1597,7 +1597,9 @@ function createGeometryEditor(meta,{replayOriginal=false,legacyTransfer=false}={
         before=preview.slice();
         checked=true;
         pass=-1;
-        fairTransition();
+        // Joint contact uses its own constrained relaxation. Only the
+        // ordinary branch needs the additional thick-cover correction.
+        fairTransition(field?.transition);
         matchVolume(shallow ? null : protect);
         if (limitEdits(preview,rest)) limited=true;
         continue;

@@ -5,6 +5,7 @@ const original=require('../docs/initial-restrictions.json');
 const {existsSync,mkdirSync,readFileSync,writeFileSync}=require('node:fs');
 const {meta,evaluate,confirmed,implantReview:r,implantSection}=require('./model.cjs');
 const {surfaceFailures}=require('./surface-check.cjs');
+const {projectionFailures}=require('./contour-check.cjs');
 const {shapeFailures,controlShape}=require('./shape-check.cjs');
 const {clearance,shellVolume,increase}=require('./volume-check.cjs');
 const root=resolve(__dirname,'..');
@@ -13,13 +14,15 @@ const round=(x,places=3)=>Number.isFinite(x)?Number(x.toFixed(places)):null;
 function measure(code,wide,record,result) {
   const snap=r.snapshot(meta,code,result);
   if (record.code!==code || record.wide!==wide || record.eligible!==snap.eligible ||
-      record.stamp!==snap.stamp || record.restStamp!==snap.restStamp || record.revision!==6) throw Error('请重新渲染 '+code);
+      record.stamp!==snap.stamp || record.restStamp!==snap.restStamp || record.revision!==7) throw Error('请重新渲染 '+code);
   if (!wide && confirmed[code] && confirmed[code].stamp!==snap.stamp) throw Error('已锁定的轮廓发生变化 '+code);
   const {surface}=record;
-  if (!surface.visualStamp || (record.visualStamp && surface.visualStamp!==record.visualStamp))
+  if (!surface.visualStamp || record.projection?.stamp!==surface.visualStamp ||
+      (record.visualStamp && surface.visualStamp!==record.visualStamp))
     throw Error('细分网格记录不完整 '+code);
   const issues=new Set(surfaceFailures(surface));
   const add=key=>issues.add(key);
+  projectionFailures(record.projection,{wide}).forEach(add);
   shapeFailures(record.shape,{wide}).forEach(add);
   shapeFailures(controlShape(meta,result,wide),{wide,control:true}).forEach(add);
   const shape=Object.fromEntries(Object.entries(record.shape).map(([key,value])=>[key,round(value)]));

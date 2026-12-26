@@ -10,7 +10,9 @@ const tissueDiffusion=(()=>{
     const {Js,Jg,Jf,Vg,Vf,transfer,base}=m;
     const zones=Object.values(layers);
     const skin=zones.reduce((sum,l)=>sum+l.partition.skin,0)/zones.length/Js;
-    const heat=clamp(transfer,2,24)**2*(.5+spread);
+    // Keep the neutral value and slope at 50%. Roll off both extremes
+    // before the same heat drives the layer widths and mesh transport.
+    const heat=clamp(transfer,2,24)**2*(1+.25*Math.tanh(4*(spread-.5)));
     const fx=clamp(m.width/g.width,.7,1.5),fy=clamp(m.height/g.height,.7,1.5);
     // Split the membrane area ratio between axes. Extra pocket space
     // increases the corresponding squared radius. Thin cover has less
@@ -55,9 +57,22 @@ const tissueDiffusion=(()=>{
     // outer shoulder back inside the shell and cause a sharp contact ridge.
     const reserve=1-.625*smooth((Js-1.95)/.10);
     const passes=24+Math.round(24*reserve*loose*smooth((ratio-.27)/.065));
-    const slip=1-.5*thin,contactPasses=22-Math.round(11*thin);
+    // Thin layers on low domes flatten under excess slip. Preserve more
+    // motion for projecting rims, unequal axes or a base transition within
+    // one transfer length on either side. Use the strongest of the three
+    // demands, so an overlapping condition cannot apply the correction twice.
+    const L=Math.max(2,transfer);
+    const shoulder=smooth((ratio-.31)/.08)*Math.max(
+      smooth(Math.abs(g.width-g.height)/L),
+      1-smooth((g.width-base)/(2*L)),
+      smooth((ratio-.42)/.05));
+    const slip=1-.5*thin*(1-shoulder);
+    const contactPasses=22-Math.round(thin*(11-26*shoulder));
+    // The ordinary clearance solve has no contact relaxation. A thick
+    // upper layer needs more weight on the neighbouring tangent plane.
+    const transition=.06*smooth((layers.upper.effective-20)/28);
     return {parts,skin,heat,cx,cy,core,rx2:radius2('x2'),ry2:radius2('y2'),
-      fraction,passes,slip,contactPasses};
+      fraction,passes,slip,contactPasses,transition};
   }
 
   function thickness(field,x,y) {

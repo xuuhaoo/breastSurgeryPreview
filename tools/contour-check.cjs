@@ -1,9 +1,9 @@
 // Project the actual subdivided mesh in the application's perspective camera.
 // Work in a fixed viewport so that a browser's pixel ratio, antialiasing,
 // arm occlusion and lighting cannot change the measured chest contour.
-function contours({paired=false}) {
+function contours({paired=false,wide=false}) {
   const view=paired?reference:current;
-  if (view.pending || !view.solid.visible) throw Error('术前曲面尚未细分');
+  if (view.pending || !view.solid.visible) throw Error('待测曲面尚未细分');
   const mesh=view.solid.geometry;
   const pos=mesh.attributes.position.array,tri=mesh.index.array;
   // Derive the region from the original patches, not from the rendering
@@ -23,13 +23,14 @@ function contours({paired=false}) {
     if (mask[i] && mask[j] && i<j) edges.push(i,j);
   }
   const w=460,h=365,v=new THREE.Vector3(),x=new Float64Array(mask.length),y=x.slice();
-  orbit.target.set(0,1.225,.137);
+  if (wide) orbit.target.set(0,1.419,.139);
+  else orbit.target.set(0,1.225,.137);
   camera.aspect=w/h;
   camera.updateProjectionMatrix();
   // Intersect each column (bottom) or row (oblique) with mesh edges.
   function trace(yaw,pitch) {
     const bottom=yaw===0;
-    viewAngle(yaw,.625,Math.tan(pitch*Math.PI/180));
+    viewAngle(yaw,wide ? .84 : .625,Math.tan(pitch*Math.PI/180));
     camera.updateMatrixWorld();
     for (const id of ids) {
       v.fromArray(pos,3*id).project(camera);
@@ -80,4 +81,34 @@ function contours({paired=false}) {
     cage:implantReview.checksum(view.geometry.attributes.position.array,1e6)};
 }
 
-module.exports={contours};
+// Use exactly the screenshot camera in addition to the coarser spherical
+// sweep. A corner at 42° / -25° can fall between two sampled directions.
+// Fixed pixel positions apply to the original fixtures only. The catalogue
+// independently checks position and curvature relative to the actual width
+// in shape-check.cjs, including the differently scaled wide phantom.
+function projectionFailures(report,{wide=false,fixture=false}={}) {
+  const problems=[];
+  if (report?.medial?.length!==6 || report?.oblique?.length!==10) return ['sampling'];
+  for (const {sign,pitch,peak,at,profile:p} of report.medial) {
+    const label=pitch+'° '+sign;
+    if (p.length!==128 || !p.every(Number.isFinite) || !Number.isFinite(peak) ||
+        !(peak>(wide?0:34) && at>0 && at<p.length-1) || fixture && !(at>80 && at<118)) {
+      problems.push(label+' 中线或弧顶异常');
+      continue;
+    }
+    // Pixel intervals below are calibrated for the 625 mm orbit.
+    if (wide) continue;
+    if (!(p[75]-p[40]>.10*peak)) problems.push(label+' 内侧平台');
+    for (let i=20;i<at-4;i++) if (p[i+4]<p[i]-.1) {
+      problems.push(label+' 弧顶内侧双峰');
+      break;
+    }
+  }
+  for (const {yaw,pitch,max,count} of report.oblique) {
+    if (!(count>=30 && max>0 && max<15))
+      problems.push(yaw+'° / '+pitch+'° 轮廓转角 '+max+'°');
+  }
+  return problems;
+}
+
+module.exports={contours,projectionFailures};

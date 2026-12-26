@@ -8,6 +8,7 @@ const {pathToFileURL}=require('node:url');
 const {rayCheck}=require('./volume-check.cjs');
 const {measureSurface,surfaceFailures}=require('./surface-check.cjs');
 const {measureShape,shapeFailures}=require('./shape-check.cjs');
+const {contours,projectionFailures}=require('./contour-check.cjs');
 const {meta,implantReview}=require('./model.cjs');
 
 async function loadCase({code,wide,unilateral,custom}) {
@@ -19,7 +20,10 @@ async function loadCase({code,wide,unilateral,custom}) {
   const result=evaluate(state);
   const visible=Object.keys(state.refs).filter(side=>!result.anatomy[side].implant.outOfBounds);
   const {eligible,stamp,restStamp}=unilateral||custom ?
-    {eligible:visible.length===Object.keys(state.refs).length} : implantReview.snapshot(meta,code,result);
+    {eligible:visible.length===Object.keys(state.refs).length,
+      restStamp:implantReview.checksum(meta.indices)+
+        implantReview.checksum(new Float32Array(result.buffer,12*meta.vertices),1e6)}
+    : implantReview.snapshot(meta,code,result);
   refresh(result);
   await new Promise(requestAnimationFrame);
   if (!$('status').classList.contains('ready') || current.pending || !hasImplants) throw Error('Incomplete preview '+code);
@@ -81,20 +85,23 @@ async function run(dir,selection=[],verify,{unilateral,variations}={}) {
           let report;
           if (path && existsSync(path+'.json') && existsSync(path+'.webp')) {
             const saved=JSON.parse(readFileSync(path+'.json'));
-            if (saved.stamp===state.stamp && saved.surface?.visualStamp===state.visualStamp && saved.restStamp===state.restStamp && saved.revision===6)
+            if (saved.stamp===state.stamp && saved.surface?.visualStamp===state.visualStamp && saved.restStamp===state.restStamp && saved.revision===7)
               report=saved;
           }
           if (!report) {
             const params=wide ? {name:code,centerY:1419,centerZ:139} : {name:code};
             const surface=await page.evaluate(measureSurface,params);
             const shape=await page.evaluate(measureShape,{wide,unilateral});
+            const projection=await page.evaluate(contours,{wide});
+            if (projection.stamp!==state.visualStamp) throw Error('复测中显示网格改变 '+code);
             const gaps=[];
             for (const side of state.visible)
               gaps.push(await page.evaluate(rayCheck,{side}));
             const shots=path && await page.evaluate(triptych,wide);
             if (errors.length) throw Error(errors.join('\n'));
-            const issues=[...surfaceFailures(surface),...shapeFailures(shape,{wide,unilateral,asymmetric:!!custom})];
-            report={...state,revision:6,surface,shape,gaps,issues};
+            const issues=[...surfaceFailures(surface),...shapeFailures(shape,{wide,unilateral,asymmetric:!!custom}),
+              ...projectionFailures(projection,{wide})];
+            report={...state,revision:7,surface,shape,projection,gaps,issues};
             if (gaps.some(x=>!x.covered)) report.issues.push('gap');
             if (path) {
               writeFileSync(path+'.webp',Buffer.from(shots,'base64'));

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [commit, paired, left, right, tissue, tension, pocket]
+        suite: [commit, paired, left, right, tissue, tension, pocket, spread]
     env:
       JOBS: 2
     steps:
