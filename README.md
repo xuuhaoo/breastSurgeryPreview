@@ -147,7 +147,9 @@
 
 网页不需要开发环境。复算使用 Node.js 22 或更新版本及本机 Chrome。新检出仓库可运行以下命令。安装 Git 钩子会设置本仓库的 core.hooksPath，请先核对本地是否已有钩子。
 
-提交前的钩子检查暂存树并重算原 68 款。推送前对待推送的树重新渲染 508 款、68 组宽体型和 1,016 组单侧输入。若该树尚未通过提交检查，则先执行提交检查。[GitHub Actions](.github/workflows/check.yml) 在每次推送和拉取请求更新时检查该次版本，另外完整渲染 5,080 组分侧条件。连续推送会保留各轮任务。一次推送包含多个提交时，本地钩子逐次检查，远端工作流以该次推送的最新提交为准。每组在 648 个方向外追加 13 个截图机位。测试不会写回审核基准。
+**GitHub 回测仅手动运行。** 在 [Actions → Preview regression](https://github.com/xuuhaoo/breastSurgeryPreview/actions/workflows/check.yml) 选择 **Run workflow**。触发方式在 [check.yml](.github/workflows/check.yml) 的 `on` 下配置，当前仅保留 `workflow_dispatch`。推送和拉取请求不触发回测。GitHub Pages 由独立的发布流程管理。
+
+**本机检查单独配置。** 启用 [.githooks](.githooks) 后，提交前的钩子检查暂存树并重算原 68 款。推送前对待推送的树重新渲染 508 款、68 组宽体型和 1,016 组单侧输入。若该树尚未通过提交检查，则先执行提交检查。手动启动的 GitHub 回测还会完整渲染 5,080 组分侧条件。每组在 648 个方向外追加 13 个截图机位。测试不会写回审核基准。
 
 ```sh
 npm ci --ignore-scripts
