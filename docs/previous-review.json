@@ -1,0 +1,131 @@
+{
+  "protocol": "curve-20-v1",
+  "records": [
+    {
+      "code": "ERSD-300Q",
+      "stamp": "d9ba2d37cea3e88b51e61bbb7053fafd-cc62a1846aaea246-2fe919c0002d1344",
+      "measurements": [
+        [
+          96.9,
+          76.9
+        ],
+        [
+          101.1,
+          76.9
+        ]
+      ],
+      "visualStamp": "19c138ca18aa6a78",
+      "turns": [
+        7.977,
+        10.361,
+        31.29,
+        8.525
+      ]
+    },
+    {
+      "code": "ERSC-300Q",
+      "stamp": "d9ba2d37cea3e88b51e61bbb7053fafd-383255dd735d122d-17c9324179a02eb3",
+      "measurements": [
+        [
+          96.9,
+          76.9
+        ],
+        [
+          101.5,
+          76.9
+        ]
+      ],
+      "visualStamp": "e28fa9c14a80df9d",
+      "turns": [
+        8.95,
+        10.959,
+        26.655,
+        9.64
+      ]
+    },
+    {
+      "code": "334-1203",
+      "stamp": "d9ba2d37cea3e88b51e61bbb7053fafd-3e0db58ab0717aca-d38c765feac37897",
+      "measurements": [
+        [
+          96.9,
+          76.9
+        ],
+        [
+          100.9,
+          76.9
+        ]
+      ],
+      "visualStamp": "766119dd40ea8ed5",
+      "turns": [
+        7.46,
+        10.606,
+        33.419,
+        9.234
+      ]
+    },
+    {
+      "code": "ERSM-245Q",
+      "stamp": "d9ba2d37cea3e88b51e61bbb7053fafd-89360d021d0e1efa-bc9c644a4fe88fca",
+      "measurements": [
+        [
+          96.9,
+          76.9
+        ],
+        [
+          99.8,
+          76.9
+        ]
+      ],
+      "visualStamp": "6f4f205c90e5570e",
+      "turns": [
+        7.073,
+        11.11,
+        28.316,
+        7.063
+      ]
+    },
+    {
+      "code": "ERSF-355Q",
+      "stamp": "d9ba2d37cea3e88b51e61bbb7053fafd-fccfc98757ffa2a3-14b3df2f8fe4b2dd",
+      "measurements": [
+        [
+          96.9,
+          76.9
+        ],
+        [
+          102.1,
+          76.9
+        ]
+      ],
+      "visualStamp": "a662e1d6db28c8b4",
+      "turns": [
+        8.653,
+        9.983,
+        27.681,
+        10.031
+      ]
+    },
+    {
+      "code": "ERSC-440Q",
+      "stamp": "d9ba2d37cea3e88b51e61bbb7053fafd-0386468fb754e539-a9f9d3ee85d6812c",
+      "measurements": [
+        [
+          96.9,
+          76.9
+        ],
+        [
+          103.2,
+          76.9
+        ]
+      ],
+      "visualStamp": "1a565af57e07535b",
+      "turns": [
+        10.072,
+        10.103,
+        18.453,
+        11.742
+      ]
+    }
+  ]
+}

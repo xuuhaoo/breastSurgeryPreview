@@ -1,0 +1,27 @@
+{
+  "name": "breast-surgery-preview",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "npm run test:commit && npm run test:surfaces",
+    "test:commit": "npm run test:mesh && npm run test:browser && node tools/recheck.cjs --check",
+    "test:mesh": "node --test tests/*.test.cjs && node tests/sensitivity.cjs && node tests/unilateral.cjs",
+    "test:browser": "node tests/contours.cjs && node tests/loaded.cjs && node tests/preview.cjs && node tests/review.cjs",
+    "test:surfaces": "npm run test:paired && npm run test:left && npm run test:right",
+    "test:variations": "npm run test:tissue && npm run test:tension && npm run test:pocket",
+    "test:paired": "node tests/catalog.cjs",
+    "test:left": "node tests/catalog.cjs left",
+    "test:right": "node tests/catalog.cjs right",
+    "test:tissue": "node tests/catalog.cjs tissue",
+    "test:tension": "node tests/catalog.cjs tension",
+    "test:pocket": "node tests/catalog.cjs pocket",
+    "test:contours": "node --test tests/contours.test.cjs tests/diffusion.test.cjs && node tests/contours.cjs && node tests/loaded.cjs",
+    "test:watch": "node tools/watch.cjs",
+    "hooks": "git config --local core.hooksPath .githooks"
+  },
+  "devDependencies": {
+    "playwright-core": "1.58.2"
+  }
+}

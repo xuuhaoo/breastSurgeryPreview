@@ -25,7 +25,6 @@ const icons = {
   plus:'M4 12h16M12 4v16', minus:'M4 12h16',
   expand:'M4 10V4h6M4 4l6 6m10-6h-6m6 0v6m0-6-6 6M4 14v6h6m-6 0 6-6m4 6h6v-6m0 6-6-6',
   orbit:'M5 8c-7 3-3 9 6 9s14-5 8-9m0 0v4m0-4 4 1M9 6v6l3 2 3-2V6l-3-2z',
-  info:'M3 12a9 9 0 1018 0 9 9 0 10-18 0m9 4v-5m0-3v.1',
   mouse:'M5 9a7 7 0 0114 0v6a7 7 0 01-14 0zm7-3v4'
 };
 const icon = key => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + icons[key] + '"/></svg>';
@@ -65,14 +64,26 @@ function errorNotice(error) {
   notify(error.message || '网格加载失败，请刷新重试', true);
 }
 
-function refresh() {
+function refresh(precomputed) {
   try {
-    const result = evaluate(state);
+    const result = precomputed??evaluate(state);
     const {buffer,measurements} = result;
     ({guides:tapePaths,anatomy,limited} = result);
     const coords = new Float32Array(buffer);
     const count = meta.vertices * 3;
     hasImplants = coords.length > count;
+    // Products with identical control vertices can have different reviewed
+    // fold transitions. Invalidate the display mesh on either kind of change.
+    const passes={};
+    for (const s of ['left','right']) {
+      const region=anatomy[s];
+      passes[s]=region.mechanics ? region.mechanics.recipe.foldPasses+Number(region.shallow>0) : 0;
+      if (current.foldPasses?.[s]!==passes[s]) current.pending=dirty=true;
+    }
+    const bands=[anatomy.left,anatomy.right].map(a=>a.mechanics?.recipe.foldBand??21).join();
+    if (current.foldBands!==bands) current.pending=dirty=true;
+    current.foldBands=bands;
+    current.foldPasses=passes;
     setVertices(current,coords.subarray(0,count));
     if (hasImplants) setVertices(reference,coords.subarray(count));
     girths=measurements;
@@ -82,7 +93,7 @@ function refresh() {
     $('constraint').hidden=!limited;
     if (!$('status').classList.contains('ready')) $('message').hidden=true;
     $('status').className = 'ready';
-    $('status').textContent = '本地运行中';
+    $('status').textContent = result.restored?'已载入锁定网格':'本地运行中';
     $('export').disabled = false;
   } catch (error) {
     $('status').className = '';
@@ -212,7 +223,7 @@ function showCoverage() {
     const key=selected==='both' ? ['left','right'].find(k=>
       anatomy[k].implant && !anatomy[k].implant.outOfBounds) : selected;
     const model=anatomy[key]?.implant;
-    profile.hidden=!xray || !model || model.outOfBounds;
+    profile.hidden=(!xray && !active) || !model || model.outOfBounds;
     if (!profile.hidden) drawProfile(profile,key,model);
   }
   current.solid.material.uniforms.reveal.value=xray;
@@ -223,10 +234,10 @@ function showCoverage() {
     if (outside.length) {
       const help=document.createElement('button');
       const name=outside.length===2?'双侧':outside[0]==='left'?'左侧':'右侧';
-      help.textContent=name+'透视已隐藏 · 查看怎么调整';
-      help.onclick=()=>$('implantLimit')?.scrollIntoView({block:'center'});
+      help.textContent=name+'透视已隐藏 · '+($('reviewAlert')?'查看原因':'查看怎么调整');
+      help.onclick=()=>($('implantLimit')??$('reviewAlert'))?.scrollIntoView({block:'center'});
       note.replaceChildren(help);
-    } else note.textContent='站立位透视示意 · 胸壁位置为估计';
+    } else note.textContent='站立位透视 · 估算胸壁';
   }
 }
 
@@ -244,7 +255,7 @@ function showImplantLimit(el) {
       if (!blocked.has(code)) blocked.set(code,[]);
       blocked.get(code).push(s);
     } else if (implant?.width>width*10) {
-      el.append((s==='left'?'左':'右')+'侧底宽 '+implant.width+' mm，超过模型基底 '+(width*10).toFixed(1)+' mm，边缘形变已受限。');
+      el.append((s==='left'?'左':'右')+'侧底宽 '+implant.width+' mm，超过模型基底 '+(width*10).toFixed(1)+' mm，当前包覆检查通过。');
     }
   }
   if (!blocked.size) return;
@@ -259,13 +270,23 @@ function showImplantLimit(el) {
     hint.className='fit-option';
     const conflict=affected.filter(s=>anatomy[s].implant.coverageConflict);
     let reason='假体超出模型可包覆范围。';
+    if (affected.some(s=>anatomy[s].implant.volumeConflict))
+      reason='体表体积和包覆间隙未能同时满足，保留体积约束。';
     if (conflict.length) {
       const area=conflict.length===affected.length?'':conflict[0]==='left'?'左侧':'右侧';
       reason='按'+area+'已填的分区厚度，模型无法包住假体。';
     }
     const result=document.createElement('span');
     result.textContent='正在试算同系列更小的规格…';
-    hint.append(name+'透视已隐藏。'+reason,result);
+    hint.append(name+'透视已隐藏。'+reason);
+    if (implantAudit[code]?.wide) {
+      const link=document.createElement('a');
+      link.href='./recheck.html#'+encodeURIComponent(code);
+      link.target='_blank';link.rel='noopener';
+      link.textContent='查看 '+code+' 默认体型分侧复核 ↗';
+      hint.append(link);
+    }
+    hint.append(result);
     el.append(hint);
     // Prefer a single size for a linked pair. If none fits both,
     // keep the first verified option for the side that can be shown.
@@ -310,7 +331,7 @@ function showImplantLimit(el) {
     }
     setTimeout(probe,180);
   }
-  el.append('保留实测数据。试算仅验证透视能否显示，不用于手术选型。');
+  el.append('包覆检查会核对假体前缘到体表的 4 mm 绘图余量，并向外侧多查 2 mm。试算保留原始测量值。');
 }
 
 // Mainland FZ/T 73012-2017 lists AA through G. Outside that table the
@@ -328,6 +349,7 @@ function cupEstimate(gap) {
 function showMeasurements() {
   if (!girths) return;
   showCoverage();
+  showMechanics();
   const [base,preview] = girths;
   const outside=[];
   for (const key of ['left','right']) {
@@ -457,16 +479,18 @@ function drawProfile(el, side, model) {
       return (1000*(up*along-tilt*(b-y))).toFixed(1)+','+(1000*(up*(y-b)-tilt*along)).toFixed(1);
     }).join(' ');
   }
-  const front=[], rear=[];
+  const front=[], rear=[], support=[];
   for (let i=0;i<=80;i++) {
     const v=Math.cos(Math.PI*i/80), row=implantSection(model,v);
     const h=-v*height/2;
-    front.push([projection*(.09+.91*row.front),h]);
-    rear.push([projection*.09*(1-row.rear),h]);
+    const bend=implantBend(model,0,-h);
+    front.push([projection*(.09+.91*row.front)-bend,h]);
+    rear.push([projection*.09*(1-row.rear)-bend,h]);
+    support.push([-bend,h]);
   }
   const label=(side==='left'?'左':'右')+'侧'+(model.shape==='round'?'圆形':'水滴形')+'剖面';
   el.innerHTML='<svg viewBox="-32 -105 220 210" role="img" aria-label="'+label+'，假体凸度 '+projection+' 毫米" fill="none" stroke-width="2">'+
-    '<path d="M0 -105V105" stroke="#8498ad" stroke-dasharray="3 5"/>'+
+    '<polyline points="'+support.join(' ')+'" stroke="#8498ad" stroke-dasharray="3 5"/>'+
     '<polygon points="'+front.concat(rear.reverse()).join(' ')+'" fill="#145d62" stroke="#58decc"/>'+
     '<polygon points="'+outline(reference)+'" stroke="#ffbe68" stroke-dasharray="6 5"/>'+
     '<polygon points="'+outline(current)+'" stroke="#edf5ff" stroke-width="2.5"/>'+
@@ -562,6 +586,7 @@ function drawMeasurements() {
 // Both views share one closed topology. Cache Loop's edge stencils once,
 // leaving the control cage untouched for picking, measurements and export.
 const refinement = [];
+const chestLinks = new Map();
 const shadeSamples = [];
 const shadeArea=.00028;
 
@@ -610,16 +635,19 @@ function prepareSurface(mask) {
       carry-=shadeArea;
     }
   }
-  for (let level=0;level<3;level++) {
-    // The third pass splits only edges with both ends on the chest.
-    // A transition face then has exactly one split edge, shared by both
-    // incident triangles. Keep its outer vertices on the two-pass surface.
-    const local=level===2;
+  let xmap=Float32Array.from(mask,(_,i)=>meta.template[3*i]*1000);
+  for (let level=0;level<5;level++) {
+    // The third pass refines the chest. The last two passes refine only
+    // the 13 and 6.5 mm medial strips in rest coordinates. Reuse the same
+    // edges across transition faces and across loaded / unloaded frames.
+    const local=level>=2;
+    const split=level===2 ? mask : level>2 ?
+      Uint8Array.from(mask,(v,i)=>v>0 && Math.abs(xmap[i])<13/(level-2)) : null;
     let splits=faces.length;
     if (local) {
       splits=0;
       for (let i=0;i<faces.length;i+=3) {
-        const n=+(mask[faces[i]]>0)+(mask[faces[i+1]]>0)+(mask[faces[i+2]]>0);
+        const n=+(split[faces[i]]>0)+(split[faces[i+1]]>0)+(split[faces[i+2]]>0);
         splits+=n*(n-1)/2;
       }
     }
@@ -627,7 +655,7 @@ function prepareSurface(mask) {
     const triangles=new Uint32Array(faces.length+3*splits);
     const degree=new Uint16Array(count), fixed=new Uint8Array(count);
     function midpoint(a,b,c) {
-      if (local && (!mask[a] || !mask[b])) {
+      if (local && (!split[a] || !split[b])) {
         fixed[a]=fixed[b]=1;
         return 0;
       }
@@ -663,6 +691,12 @@ function prepareSurface(mask) {
     const refinedMask=new Float32Array(count+lookup.size);
     refinedMask.set(mask);
     for (let i=0;i<edges.length;i+=4) refinedMask[count+i/4]=.5*(mask[edges[i]]+mask[edges[i+1]]);
+    if (level<4) {
+      const next=new Float32Array(refinedMask.length);
+      next.set(xmap);
+      for (let i=0;i<edges.length;i+=4) next[count+i/4]=.5*(xmap[edges[i]]+xmap[edges[i+1]]);
+      xmap=next;
+    }
     mask=refinedMask;
     count+=lookup.size;
     refinement.push({edges,beta,degree,triangles,count,
@@ -675,8 +709,18 @@ function prepareSurface(mask) {
   // almost zero mobility but belongs to both adjacent lighting gradients.
   const light=new Float32Array(refinement[1].count);
   light.set(mask.subarray(0,meta.vertices));
+  // Include both sides of the sternal seam, even where the patch has zero
+  // mobility. The actual fairing band follows the current tape and crest.
+  function link(i,j) {
+    const p=3*i;
+    if (Math.abs(meta.template[p])>.25 || meta.template[p+2]<0 ||
+        Math.abs(meta.template[p+1]-meta.under[0])>.26) return;
+    if (!chestLinks.has(p)) chestLinks.set(p,[]);
+    chestLinks.get(p).push(3*j);
+  }
   for (let j=0;j<meta.edges.length;j+=2) {
     const a=meta.edges[j], b=meta.edges[j+1];
+    link(a,b);link(b,a);
     light[a]=Math.max(light[a],.85*mask[b]);
     light[b]=Math.max(light[b],.85*mask[a]);
   }
@@ -760,7 +804,7 @@ function softenNormals(geometry,dragging) {
   }
   // Interpolate normals at new vertices with the same Loop stencil.
   let k=3*refinement[1].count;
-  for (let i=0;i<edges.length;i+=4) {
+  for (const {edges} of refinement.slice(2)) for (let i=0;i<edges.length;i+=4) {
     const a=3*edges[i], b=3*edges[i+1], c=3*edges[i+2], d=3*edges[i+3];
     for (let j=0;j<3;j++) n[k++]=.375*(n[a+j]+n[b+j])+.125*(n[c+j]+n[d+j]);
   }
@@ -802,7 +846,41 @@ function contactShade(geometry, target) {
   }
 }
 
+// Fair only the fold. Averaging the loaded medial slopes into the sternum
+// would erase the seated valley even when the control mesh is correct.
+function fairLoaded(p,n,region) {
+  const {sign,implant,mechanics}=region;
+  const fold=tapePaths[1].points[0][1];
+  const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
+  const strength=.62*mechanics.medialShift/15;
+  for (let pass=0;pass<7;pass++) for (const [a,neighbors] of chestLinks) {
+    const x=sign*p[a]*1000;
+    const h=(p[a+1]-fold)*1000, z=p[a+2]*1000;
+    const bottom=smooth((36-Math.abs(h-7))/16.2)*smooth((x-8)/20)*smooth((140-x)/44);
+    const weight=strength*bottom*smooth((x-2)/24)*smooth((z-72)/30);
+    if (!weight) continue;
+    let dx=0,dy=0,dz=0;
+    for (const q of neighbors) {
+      dx+=p[q]-p[a];dy+=p[q+1]-p[a+1];dz+=p[q+2]-p[a+2];
+    }
+    const rate=weight/neighbors.length;
+    const limit=.002;
+    const k=rate/Math.sqrt(1+rate*rate*(dx*dx+dy*dy+dz*dz)/(limit*limit));
+    dx*=k;dy*=k;dz*=k;
+    if (!implant.outOfBounds) {
+      const dot=dx*n[a]+dy*n[a+1]+dz*n[a+2];
+      const lift=Math.max(0,-.0002-dot);
+      dx+=n[a]*lift;dy+=n[a+1]*lift;dz+=n[a+2]*lift;
+    }
+    p[a]+=dx;p[a+1]+=dy;p[a+2]+=dz;
+  }
+}
+
 function buildSurface(view,dragging=false) {
+  // When the comparison pane is hidden its buffers can still be pending.
+  // Compute the reference before reusing the shared subdivision workspace.
+  const single=view===current && hasImplants && !!anatomy.left.implant!==!!anatomy.right.implant;
+  if (single && reference.pending) buildSurface(reference,dragging);
   let p=view.geometry.attributes.position.array, data=view.shading;
   // Keep all subdivision passes for stable positions and anchors. While
   // dragging, draw the coarser index with the last contact shading, then
@@ -810,24 +888,54 @@ function buildSurface(view,dragging=false) {
   if (!dragging) contactShade(view.geometry,data);
   view.pending=dragging;
   // Round the junction at the locked underbust row without relaxing away
-  // the fold. One synchronous neighbor pass, capped at 1.6 mm per vertex.
-  const cage=p;
-  p=cage.slice();
-  for (const [ids,weights,neighbors] of Object.values(meta.patches)) {
-    for(let i=0;i<ids.length;i++) {
-      const a=3*ids[i], dy=meta.template[a+1]-meta.under[0]-.005;
-      if (Math.abs(dy)>.09) continue;
-      const w=Math.min(1,weights[i]*3);
-      const rate=.67*w*w*(3-2*w)*Math.exp(-((dy/.031)**2))/neighbors[i].length;
-      let x=0,y=0,z=0;
-      for(const j of neighbors[i]) {
-        const b=3*ids[j];
-        x+=cage[b]-cage[a];
-        y+=cage[b+1]-cage[a+1];
-        z+=cage[b+2]-cage[a+2];
+  // the fold. Allow a longer transition where the formerly flat surface
+  // turns onto a projecting implant, without moving the measurement cage.
+  const passes=view===current ? view.foldPasses : {left:0,right:0};
+  for (let pass=0;pass<=Math.max(passes.left,passes.right);pass++) {
+    const cage=p;
+    p=cage.slice();
+    for (const [s,[ids,weights,neighbors]] of Object.entries(meta.patches)) {
+      if (pass>passes[s]) continue;
+      const flat=view===current && anatomy[s].implant ? anatomy[s].shallow : 0;
+      const limit=.0016+.0012*flat;
+      // A shallow start acquires a new lower return. Give it a single
+      // extra pass, proportional to the shallow blend, irrespective of SKU.
+      const strength=!pass ? .67+.21*flat : flat && pass===passes[s] ? .45*flat : .62*(1-flat);
+      const band=pass ? anatomy[s].mechanics.recipe.foldBand/1000 : .031;
+      for(let i=0;i<ids.length;i++) {
+        const a=3*ids[i], dy=meta.template[a+1]-meta.under[0]-.005;
+        if (Math.abs(dy)>.09) continue;
+        const w=Math.min(1,weights[i]*3);
+        const rate=strength*w*w*(3-2*w)*Math.exp(-((dy/band)**2))/neighbors[i].length;
+        let x=0,y=0,z=0;
+        for(const j of neighbors[i]) {
+          const b=3*ids[j];
+          x+=cage[b]-cage[a];
+          y+=cage[b+1]-cage[a+1];
+          z+=cage[b+2]-cage[a+2];
+        }
+        const k=rate/Math.sqrt(1+rate*rate*(x*x+y*y+z*z)/limit**2);
+        p[a]+=k*x; p[a+1]+=k*y; p[a+2]+=k*z;
       }
-      const k=rate/Math.sqrt(1+rate*rate*(x*x+y*y+z*z)/.0016**2);
-      p[a]+=k*x; p[a+1]+=k*y; p[a+2]+=k*z;
+    }
+  }
+  if (view===current) {
+    const loads=Object.values(anatomy).filter(a=>a.mechanics?.medialShift && !a.implant.coverageConflict);
+    for (const region of loads) fairLoaded(p,view.geometry.attributes.normal.array,region);
+    // Compensate for the pull from loaded neighbours in the Loop stencil.
+    // Preserve the preoperative centre even for unilateral insertions.
+    if (loads.length) {
+      const base=reference.geometry.attributes.position.array;
+      for (const [i,near] of chestLinks) {
+        if (Math.abs(meta.template[i])>.0045 || Math.abs(base[i])>.007 ||
+            base[i+2]<.06 || Math.abs(base[i+1]-anatomy.left.center[1])>.125) continue;
+        let total=0;
+        for (const j of near) if (Math.abs(meta.template[j])>.0045) total+=p[j+2]-base[j+2];
+        const t=Math.max(0,Math.min(1,total/.04));
+        const fade=t*t*(3-2*t);
+        p[i]=base[i]*(1-0.7*fade);
+        p[i+2]=base[i+2]-1.1*Math.max(0,total)/(near.length+2);
+      }
     }
   }
   for (const {edges,degree,beta,coords,attributes} of refinement) {
@@ -851,6 +959,23 @@ function buildSurface(view,dragging=false) {
     p=coords;
     data=attributes;
   }
+
+  if (single) {
+    // Loop stencils can straddle the midline. Keep the unoperated solid
+    // exactly at rest. Let tangential slip turn on over a longer distance
+    // than the normal lift to avoid a near-vertical wall or a folded seam.
+    const rest=reference.solid.geometry.attributes.position.array;
+    const sign=anatomy.left.implant ? 1 : -1;
+    const blend=t=>t<=0 ? 0 : t>=1 ? 1 : t*t*(3-2*t);
+    for (let i=0;i<rest.length;i+=3) {
+      const x=sign*rest[i]*1000;
+      if (x>=14) continue;
+      const rise=blend(x/6),slip=blend(x/14);
+      p[i]=rest[i]+slip*(p[i]-rest[i]);
+      p[i+1]=rest[i+1]+rise*(p[i+1]-rest[i+1]);
+      p[i+2]=rest[i+2]+rise*(p[i+2]-rest[i+2]);
+    }
+  }
   const g=view.solid.geometry;
   const {position,shade}=g.attributes;
   position.array.set(p);
@@ -860,6 +985,7 @@ function buildSurface(view,dragging=false) {
   g.computeVertexNormals();
   softenNormals(g,dragging);
   g.boundingSphere=view.geometry.boundingSphere;
+  view.shadowDirty=true;
 }
 
 // Render a separate pair of closed shapes with the same camera. Only the
@@ -916,9 +1042,8 @@ function updateImplants() {
     // Use the same horizontal sections as the shape and clearance solver.
     // Reserve a shallow curved rear within the nominal projection.
     const g=mesh.geometry, p=g.attributes.position;
-    // Optical contrast is illustrative. Keep the nominal layer separate
-    // from the measured fields in the record.
-    const transmission=({effective})=>.33+.52/(1+effective/24);
+    // Optical contrast follows the loaded layer, without editing the readings.
+    const transmission=({loaded})=>.33+.52/(1+loaded/24);
     const upper=transmission(layers.upper), lower=transmission(layers.lower);
     const medial=transmission(layers.medial), lateral=transmission(layers.lateral);
     let row;
@@ -929,7 +1054,8 @@ function updateImplants() {
       const x=row.width*unit.getX(i)/radius;
       const front=unit.getZ(i)/radius;
       const z=front>0 ? .09+.91*row.front*front**(2*model.exponent) : .09*(1+row.rear*front);
-      p.setXYZ(i,x,y,z);
+      const bend=implantBend(model,x*model.width/2,y*model.height/2);
+      p.setXYZ(i,x,y,z-bend/model.projection);
       const ax=sign*x, ay=y;
       const up=1/(.1+x*x+(ay-.6)**2)**2, down=1/(.1+x*x+(ay+.6)**2)**2;
       const inside=1/(.1+y*y+(ax+.6)**2)**2, outside=1/(.1+y*y+(ax-.6)**2)**2;
@@ -945,6 +1071,11 @@ function createScene() {
   const softAreas=new Float32Array(meta.vertices);
   for (const [ids,weights] of Object.values(meta.patches)) {
     for(let i=0;i<ids.length;i++) softAreas[ids[i]]=weights[i];
+  }
+  for (let i=0;i<meta.vertices;i++){
+    const a=3*i;
+    if(Math.abs(meta.template[a])<=0.036&&Math.abs(meta.template[a+1]-1.24)<.16&&meta.template[a+2]>.05)
+      softAreas[i]=Math.max(0.001,softAreas[i]);
   }
   prepareSurface(softAreas);
   renderer = new THREE.WebGLRenderer({canvas, antialias:true, alpha:true, precision:'highp',
@@ -1446,11 +1577,14 @@ function render() {
     }
     if (view.solid.visible && view.pending) {
       buildSurface(view,!!dragUntil && view.solid.geometry.hasAttribute('normal'));
+    }
+    if (view.solid.visible && view.shadowDirty) {
       current.caster.visible=view===current;
       reference.caster.visible=view===reference;
       renderer.setRenderTarget(view.shadowMap);
       renderer.render(shadowScene,shadowCamera);
       renderer.setRenderTarget(null);
+      view.shadowDirty=false;
     }
     const p=view.solid.geometry.attributes.position.array;
     for(const [mark,{a,b,c,weights}] of view.anchors) {
@@ -1674,6 +1808,7 @@ function shapeLines([key,name,,,unit='mm',,fallback=0]) {
 const meanings = {
   '*_nippleX':'根据当前弧顶自动定位。手调后使用相对该侧中心的水平偏移，正值朝腋窝。',
   '*_nippleY':'根据当前弧顶自动定位。手调后使用相对该侧中心的垂直偏移，正值朝锁骨。',
+  '*_skinTension':'仅调整模型的初始张力。数值越高，皮肤越绷紧。百分比表示滑块位置，不能由体表反推。',
   '*_support':'向左调软，向右调硬。实时插值 FEBio 站立和植入形变。百分比仅表示调节位置，不能从围度推定组织硬度。',
   '*_tissueThickness':'默认 20 mm（2 cm）。覆盖越厚，上缘越柔和。可在“覆盖厚度”里用自测值估算。',
   '*_areolaX':'乳晕中心相对乳头中心的水平偏移。零表示水平对齐。',
@@ -1812,6 +1947,7 @@ function slider(parent, control, fields=keys(control[0])) {
 }
 
 function implantControls() {
+  reviewLink();
   const el = section('假体规格参考');
   const sizes=meta.catalog.flatMap(g=>g.sizes);
   el.querySelector('h3').insertAdjacentHTML('beforeend', '<span class="region">大陆登记 · '+sizes.length+' 款</span>');
@@ -1870,8 +2006,8 @@ function implantControls() {
   el.append(data);
   const upright=group.shape==='anatomic' ? '水滴形假体的上极逐渐收窄，最厚处更靠下。' :
     '圆形假体保留圆形底盘，最厚处略向下移，上极比水滴形更饱满。';
-  el.insertAdjacentHTML('beforeend','<p>站立位示意中，'+upright+'实际形态受凝胶特性和组织支撑影响。</p>');
-  el.insertAdjacentHTML('beforeend','<p class="warning" id="implantLimit"></p><details><summary>规格的医学含义</summary><p>底宽与高度是产品左右和上下方向的尺寸。凸度是产品底面至最前点的距离。容量以 cc 标示，1 cc 等于 1 mL。它们不能直接换算成患者胸围、乳房突度变化或罩杯。</p><p>圆形与水滴形使用不同的曲面分布。这里只比较几何形状，未模拟表面工艺和凝胶材料的差异。</p></details>');
+  el.insertAdjacentHTML('beforeend','<p>站立位下，'+upright+'实际形态受凝胶特性和组织支撑影响。</p>');
+  el.insertAdjacentHTML('beforeend','<p class="warning" id="implantLimit"></p><details><summary>规格的医学含义</summary><p>底宽与高度是产品左右和上下方向的尺寸。凸度是产品底面至最前点的距离。容量以 cc 标示，1 cc 等于 1 mL。它们不能直接换算成患者胸围、乳房突度变化或罩杯。</p><p>圆形与水滴形使用不同的曲面分布。模型按重力、组织与腔隙约束重新分配上下极容量。未测得逐款凝胶参数，未模拟表面工艺。</p></details>');
   const evidence = document.createElement('details');
   evidence.innerHTML='<summary>规格来源与适用范围</summary>';
   const pEl = document.createElement('p');
@@ -1887,6 +2023,7 @@ function implantControls() {
 const sites={upper:'上极',medial:'内侧',lateral:'外侧',lower:'下极'};
 const deepLayers={gland:'腺体',retroFat:'腺后脂肪',fascia:'筋膜',muscle:'胸大肌'};
 const markerModes={none:'全部隐藏',nipple:'仅乳头',areola:'仅乳晕',both:'同时显示'};
+const tensionControl=['*_skinTension','皮肤预张力',0,100,'%',1,50];
 const supportControl=['*_support','组织支撑',0,100,'%',1,50];
 const thicknessControl=['*_tissueThickness','预览覆盖厚度',8,100,'mm',.5,k=>anatomy[k.split('_')[0]].tissueThickness];
 const markerControls=[
@@ -1916,7 +2053,208 @@ function landmarkControls() {
   pos.insertAdjacentHTML('beforeend','<p>自动定位会随围度、组织支撑和植入后的弧顶变化。手调乳头后，指定方向保留偏移，植入示意会跟随这处皮肤。恢复自动定位会同时清除乳晕偏移。</p>');
 }
 
+function reviewLink() {
+  const a=document.createElement('a');
+  const code=state.refs[inspectionSide]||state.refs.left||state.refs.right||implantReview.first[0];
+  a.href='./index.html?review='+encodeURIComponent(code);
+  a.target='_blank';
+  a.rel='noopener';
+  a.className='review-link';
+  a.textContent='逐款核对 · 默认曲线 / 20 mm ↗';
+  const report=document.createElement('a');
+  report.className='audit-link';
+  report.href='./review.html';
+  report.target='_blank';
+  report.rel='noopener';
+  report.textContent='全目录自动审核与对照图 ↗';
+  const recheck=report.cloneNode(false);
+  recheck.href='./recheck.html';
+  recheck.className=report.className;
+  recheck.textContent='68 款原受限原因与修正对比 ↗';
+  settings.append(a,report,recheck);
+}
+
+// Dedicated, read-only phantom in a separate tab. The main plan, its
+// individual measurements and its undo history are never replaced.
+function reviewMode(startCode,openWide,{book,save}) {
+  document.body.classList.add('reviewing');
+  $('panelName').textContent='逐款核对';
+  $('clear').hidden=$('workflow').hidden=$('shapeHints').hidden=true;
+  $('stepActions').hidden=false;
+  step='result';
+  guideMode='off';
+  const {first,order,plan,widePlan,protocol,snapshot,restore,grade,reasons}=implantReview;
+  const codes=order(meta.catalog);
+  const groups=new Map(meta.catalog.flatMap(g=>g.sizes.map(row=>[row[0],{group:g,row}])));
+  const status=c=>confirmedImplants[c]?'approved':book.get(c)?.decision;
+  const labels={approved:'已锁定',changes:'待调整',pending:'待核对',passed:'自动通过',restricted:'默认受限',flagged:'需复核'};
+  const category=c=>status(c)??grade(implantAudit[c]);
+  const drafts=new Map();
+  let code,draft,stored,canReview,wide=false;
+  const controls=section('标准条件');
+  controls.className='review-controls';
+  controls.innerHTML='<label for="reviewSku">选择型号</label><select id="reviewSku"></select>'+
+    '<div class="row review-first"></div><p id="reviewCount"></p>'+
+    '<div class="row"><button type="button" id="backSku">上一款</button><button type="button" id="nextSku">下一款</button>'+
+    '<button type="button" id="unseen">下一待复核</button></div>'+
+    '<a href="./review.html" id="auditIndex">全目录自动审核与对照图 ↗</a>'+
+    '<a id="recheckLink" href="./recheck.html" hidden>查看本款原受限原因与新旧对比 ↗</a>'+
+    '<p id="reviewCondition"></p>'+
+    '<div id="reviewSpec"></div><p class="warning" id="reviewAlert" role="status"></p>'+
+    '<button type="button" class="change-implant" id="wideCase" hidden></button>'+
+    '<figure id="projectionProfile" hidden></figure>'+
+    '<div class="row review-angles"></div><div id="reviewFeedback"><label for="reviewNote">本款修改意见（选填）</label>'+
+    '<textarea id="reviewNote" rows="2" maxlength="400" placeholder="例如，上极再缓一点"></textarea>'+
+    '<p>按下方按钮保存本款意见。</p></div>'+
+    '<button type="button" id="exportReview" class="change-implant">导出核对记录</button>'+
+    '<p id="saveLocation"></p><a href="./index.html">返回编辑器</a>';
+  $('saveLocation').textContent=save?'决定和网格快照只存于本浏览器，清理数据前请导出记录。':
+    '浏览器禁用了本地存储。记录仅在本页有效，关闭前请导出。';
+  const picker=$('reviewSku');
+  for (const c of codes) picker.add(new Option(c,c));
+  for (const c of first) {
+    const b=document.createElement('button');
+    b.type='button'; b.textContent=c;
+    b.onclick=()=>show(c);
+    controls.querySelector('.review-first').append(b);
+  }
+  for (const [label,angle] of [['正面',0],['斜面',45],['侧面',90]]) {
+    const b=document.createElement('button');
+    b.type='button'; b.textContent=label;
+    b.onclick=()=>{
+      if (spinning) $('spin').click();
+      viewAngle(angle);
+    };
+    controls.querySelector('.review-angles').append(b);
+  }
+  const detail=section('分侧复算');
+  buttonRow(detail,{left:'左侧',right:'右侧'},inspectionSide,key=>{
+    inspectionSide=key;
+    for (const b of detail.querySelectorAll('button')) pressed(b,b.dataset.key===key);
+    showCoverage();showMechanics();
+  },'segments');
+  detail.insertAdjacentHTML('beforeend','<div id="mechanicsReport"></div>');
+  const previous=$('previousStep'),approve=$('nextStep');
+  const needsReview=c=>['restricted','flagged','pending','changes'].includes(category(c));
+  $('reviewNote').oninput=()=>drafts.set(code,$('reviewNote').value);
+  $('wideCase').onclick=()=>show(code,!wide);
+
+  function show(next,useWide=false) {
+    const firstView=!code || useWide!==wide;
+    code=next;
+    wide=Boolean(useWide && implantAudit[code]?.wide);
+    const {group,row:[,cc,w,h,p]}=groups.get(code);
+    const at=codes.indexOf(code);
+    $('reviewCount').textContent=(at+1)+' / '+codes.length+' 款　'+
+      ['approved','passed','restricted','flagged','changes'].map(key=>{
+        const count=codes.filter(c=>category(c)===key).length;
+        return count ? count+' '+labels[key] : '';
+      }).filter(Boolean).join('　');
+    $('reviewCondition').textContent=(wide?'宽体型测试 · 整体缩放 +15% · 整体丰满度 +2σ':'默认曲线体型')+
+      ' · 双侧同款 · 覆盖 20 mm · 支撑与预张力各 50% · 腔隙跟随底盘';
+    $('reviewSpec').textContent=group.brand+' · '+group.name+' · '+cc+' cc · '+(group.shape==='round'?'圆形':'水滴形')+
+      '　'+w+' × '+h+' × '+p+' mm';
+    picker.value=code;
+    for (const option of picker.options) {
+      const c=option.value;
+      option.textContent=labels[category(c)]+' · '+c+' · '+groups.get(c).row[1]+' cc';
+    }
+    for (const b of controls.querySelectorAll('.review-first button')) pressed(b,b.textContent===code);
+    $('backSku').disabled=!at;
+    $('nextSku').disabled=at===codes.length-1;
+    $('unseen').disabled=!codes.some(c=>c!==code && needsReview(c));
+    state=wide ? widePlan(code) : plan(code);
+    let active=evaluate(state);
+    draft=snapshot(meta,code,active);
+    stored=confirmedImplants[code]??book.get(code);
+    const locked=!wide && status(code)==='approved';
+    const expected=locked?stored?.stamp:null;
+    const drift=!!expected && expected!==draft.stamp;
+    const audit=wide ? implantAudit[code]?.wide : implantAudit[code];
+    let warning='';
+    if (drift) {
+      if (stored.baseline===draft.baseline && (!stored.restStamp || stored.restStamp===draft.restStamp)) {
+        active=restore(meta,active,stored);
+        warning='算法输出已变化。当前显示本地锁定的网格。';
+      } else warning='当前输出与已确认记录不同，无法还原原网格。请复核版本。';
+    } else {
+      if (locked) warning='本款已锁定。';
+      if (wide) warning='宽体型只用于复测，不更改默认条件和锁定记录。';
+      if (audit?.stamp!==draft.stamp || audit.restStamp!==draft.restStamp) warning+='当前版本需要重新自动审核。';
+      else if (audit.issues.length) warning+=implantReview.visibility(audit)+'。'+audit.issues.map(x=>reasons[x]).join('、')+'。';
+      else warning+='已通过体积、包覆及 648 个视角的图形检查。';
+      if (!draft.eligible) warning+='当前条件下仅供查看，不能锁定。';
+    }
+    canReview=draft.eligible && !locked && !wide;
+    $('reviewAlert').textContent=warning;
+    $('reviewAlert').classList.toggle('passed',!drift && audit?.stamp===draft.stamp && audit.restStamp===draft.restStamp && !audit.issues.length);
+    $('recheckLink').hidden=!implantAudit[code]?.wide;
+    $('recheckLink').href='./recheck.html#'+code;
+    $('wideCase').hidden=!implantAudit[code]?.wide;
+    $('wideCase').textContent=wide?'返回默认曲线体型':'对照宽体型测试';
+    $('reviewFeedback').hidden=wide || !!confirmedImplants[code];
+    $('reviewNote').value=drafts.get(code)??stored?.note??'';
+    $('reviewNote').readOnly=locked;
+    previous.hidden=wide || !!confirmedImplants[code];
+    previous.textContent=locked?'解除本地锁定':'标为待调整';
+    approve.textContent=wide?'宽体型测试 · 仅查看':locked?'已锁定':'确认并锁定本款';
+    approve.disabled=!canReview;
+    refresh(active);
+    if (firstView) {
+      resize();
+      focused=true;
+      if (wide) orbit.target.set(0,1.419,.139);
+      else orbit.target.set(0,1.23,.1);
+      viewAngle(36,(wide?1.04:.82)*Math.max(1,1.04/camera.aspect));
+    }
+    document.title=code+' · 逐款核对';
+    const query='review='+encodeURIComponent(code)+(wide?'&wide=1':'');
+    try { history.replaceState(null,'','?'+query); }
+    catch { location.replace('#'+query); }
+    settings.scrollTop=0;
+  }
+
+  async function decide(decision) {
+    if (wide || confirmedImplants[code]) return;
+    if (decision==='approved' && !canReview) return;
+    const id=code;
+    const record=decision?{...draft,decision,time:new Date().toISOString(),note:$('reviewNote').value.trim()}:null;
+    previous.disabled=approve.disabled=true;
+    try {
+      if (save) await save(id,record,stored);
+      else if (record) book.set(id,record);
+      else book.delete(id);
+      drafts.delete(id);
+      if (id===code) show(code);
+      notify(id+' · '+(record?labels[decision]:'已解除本地锁定'));
+    } catch (error) { notify(error.message,true); }
+    finally { previous.disabled=false; approve.disabled=!canReview; }
+  }
+  previous.onclick=()=>{
+    if (status(code)!=='approved') decide('changes');
+    else if (!confirmedImplants[code] && confirm('解除 '+code+' 的本地锁定并移除其快照？')) decide(null);
+  };
+  approve.onclick=()=>decide('approved');
+  $('exportReview').onclick=()=>{
+    const records=codes.filter(status).map(c=>({
+      code:c, decision:status(c),stamp:confirmedImplants[c]?.stamp??book.get(c)?.stamp,
+      restStamp:confirmedImplants[c]?.restStamp??book.get(c)?.restStamp,
+      note:book.get(c)?.note??'',time:book.get(c)?.time
+    }));
+    download(new Blob([JSON.stringify({protocol,records},null,2)],{type:'application/json'}),'假体核对记录.json');
+  };
+  const adjacent=step=>codes[(codes.indexOf(code)+step+codes.length)%codes.length];
+  picker.onchange=()=>show(picker.value);
+  $('backSku').onclick=()=>show(adjacent(-1));
+  $('nextSku').onclick=()=>show(adjacent(1));
+  $('unseen').onclick=()=>{
+    for (let j=1;j<codes.length;j++) if (needsReview(adjacent(j))) return show(adjacent(j));
+  };
+  show(groups.has(startCode)?startCode:first[0],openWide);
+}
+
 function planSummary() {
+  reviewLink();
   const el=section('左右方案');
   const info=document.createElement('div');
   info.className='selection';
@@ -1958,7 +2296,7 @@ function resultControls() {
   buttonRow(el,{single:'单幅预览',compare:'术前对比'},comparing?'compare':'single',key=>{
     if ((key==='compare')!==comparing) $('compare').click();
   },'segments result-mode');
-  const effects=section('局部形态示意');
+  const effects=section('组织与腔隙');
   effects.id='effects';
   buttonRow(effects,{left:'左侧',right:'右侧'},inspectionSide,key=>{
     inspectionSide=key;
@@ -1966,7 +2304,117 @@ function resultControls() {
   },'segments');
   slider(effects,thicknessControl,[inspectionSide+'_tissueThickness']);
   slider(effects,supportControl,[inspectionSide+'_support']);
-  if (!state.refs[inspectionSide]) effects.insertAdjacentHTML('beforeend','<p class="warning">该侧未选假体，仅调整术前模型。</p>');
+  if (state.refs[inspectionSide]) mechanicsControls(effects,inspectionSide);
+  else effects.insertAdjacentHTML('beforeend','<p class="warning">该侧未选假体，仅调整术前模型。</p>');
+}
+
+// Numeric inputs are optional scenario dimensions, never surgical advice.
+// Keep invalid edits out of state, history and exported plans.
+function mechanicsControls(parent,s) {
+  const reset=document.createElement('button');
+  reset.type='button';
+  reset.textContent='重置腔隙与张力';
+  reset.onclick=()=>edit(()=>{
+    for (const k of ['pocketWidth','pocketHeight','skinTension']) delete state.values[s+'_'+k];
+  });
+  parent.querySelector('h3').append(reset);
+  slider(parent,tensionControl,[s+'_skinTension']);
+  const fields=document.createElement('fieldset');
+  fields.className='pocket';
+  fields.innerHTML='<legend>腔隙范围 · mm</legend><p id="pocketHint">留空时跟随假体底宽和高度。数值只用于模拟边界受力，不代表剥离建议。</p>';
+  const row=document.createElement('div');
+  row.className='tape';
+  for (const [key,label,dimension] of [['pocketWidth','宽度','width'],['pocketHeight','高度','height']]) {
+    const id=s+'_'+key;
+    const group=document.createElement('div');
+    const name=document.createElement('label');
+    name.htmlFor=id;
+    name.textContent=label;
+    const input=document.createElement('input');
+    const [min,max]=measurementLimits.get(id);
+    const nominal=anatomy[s].mechanics?.shell[dimension];
+    Object.assign(input,{id,name:id,type:'number',inputMode:'decimal',min,max,step:.1,
+      placeholder:nominal?'自动 '+nominal:'自动',value:state.values[id]??''});
+    const error=document.createElement('span');
+    error.className='field-error';
+    error.id=id+'-error';
+    error.textContent='请输入 '+min+' 至 '+max+' mm，最多一位小数。';
+    function invalid(show) {
+      error.hidden=!show;
+      input.setAttribute('aria-invalid',String(show));
+      input.setAttribute('aria-describedby','pocketHint'+(show?' '+error.id:''));
+    }
+    invalid(false);
+    input.oninput=()=>{ if(input.validity.valid) invalid(false); };
+    input.onblur=()=>{
+      invalid(!input.validity.valid);
+      if (!input.validity.valid) return;
+      const value=input.value==='' ? undefined : input.valueAsNumber;
+      if (state.values[id]===value) return;
+      remember();
+      if (value===undefined) delete state.values[id];
+      else state.values[id]=value;
+      refresh();
+    };
+    input.onkeydown=e=>{if (e.key==='Enter' && !e.isComposing) input.blur();};
+    group.append(name,input,error);
+    row.append(group);
+  }
+  fields.append(row);
+  parent.append(fields);
+  parent.insertAdjacentHTML('beforeend','<div id="mechanicsReport"></div>');
+}
+
+function showMechanics() {
+  const el=$('mechanicsReport');
+  if (!el) return;
+  const region=anatomy[inspectionSide], m=region.mechanics;
+  if (!m) { el.replaceChildren(); return; }
+  const mm=x=>Number(x.toFixed(1))+' mm';
+  const cc=x=>Number.isFinite(x)?x.toFixed(1)+' cc':'未求解';
+  const {shell}=m;
+  const difference=shell.width-m.base;
+  const warnings=[];
+  if (difference>.05) warnings.push('假体底盘比模型基底宽 '+mm(difference)+'。');
+  if (m.pinchX || m.pinchY) warnings.push('腔隙小于假体，按弹性边界受力计算，未裁小假体。');
+  if (Math.abs(m.error)>.1) warnings.push('受网格约束，体表增量与目标相差 '+cc(Math.abs(m.error))+'。');
+  if (region.implant.volumeConflict) warnings.push('本侧体积和包覆间隙冲突，假体透视已隐藏。');
+  else if (region.implant.outOfBounds) warnings.push('本侧假体超出模型包覆范围，已隐藏透视。');
+  if (m.infeasible) warnings.push('输入超出等效模型范围，体积平衡无解。');
+  const lines=[
+    [region.estimated?'估计基底宽':'模型基底宽',mm(m.base)],
+    ['假体底宽 × 高度',shell.width+' × '+shell.height+' mm'],
+    ['腔隙宽 × 高度',m.width+' × '+m.height+' mm'],
+    ['最凸点低于底盘中心',mm(shell.drop*shell.height/2)],
+    ['标称容量',shell.cc+' cc'],
+    ['模拟压缩量 · 腺体 / 脂肪',m.glandLoss.toFixed(1)+' / '+cc(m.fatLoss)],
+    ['体表增量目标',cc(m.target)],
+    ['网格实算增量',cc(m.actual)]
+  ];
+  const list=rows=>'<dl class="mechanics-stats">'+rows.map(([name,value])=>
+    '<div><dt>'+name+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>';
+  const open=el.querySelector('details')?.open;
+  const field=m.diffusion,fit=m.contactFit;
+  const distribution=field ? [
+    ['横向 / 纵向扩散半径',Math.sqrt(field.rx2).toFixed(1)+' / '+mm(Math.sqrt(field.ry2))],
+    ['受压后腺体 / 脂肪',field.parts[0].cc.toFixed(1)+' / '+cc(field.parts[1].cc)],
+    ...(fit ? [['前方承载比例',(100*field.fraction).toFixed(1)+'%'],
+      ['邻近组织扩展范围',mm(fit.reach)],['扩展区最大位移',mm(fit.movement)]] : [])
+  ] : [];
+  const layers=Object.entries(region.layers).map(([key,layer])=>{
+    const source=layer.complete?'合计':layer.known!=null?'部分估计':'估计';
+    return [sites[key]+' · '+source,mm(layer.effective)+' → '+mm(layer.loaded)];
+  });
+  el.innerHTML=list(lines)+'<p class="warning">'+warnings.join('')+'</p>'+
+    '<p>受压组织会向周围移位，局部变薄和体积减少分开计算。</p>'+
+    '<details'+(open?' open':'')+'><summary>模型受力与分区厚度</summary>'+
+    '<p>压力、张力和受载厚度为模型计算值。扩散半径描述组织分布的宽度，不代表剥离范围。</p>'+
+    list([['附加压力',m.p.toFixed(2)+' kPa'],['膜张力',m.T.toFixed(1)+' N/m'],
+      ['等效面积比',m.Js.toFixed(3)],['边缘过渡长度',mm(m.transfer)],
+      ...distribution,
+      ['体积残差',Number.isFinite(m.error)?Math.abs(m.error).toFixed(4)+' cc':'未求解']])+
+    (fit?'<p>前方承载比例是估算组织中直接覆盖假体正面的部分。其余组织仍参与周围形变，分区实测下限单独校验。</p>':'')+
+    '<p>术前覆盖 → 模拟受载厚度</p>'+list(layers)+'</details>';
 }
 
 function coverageControls() {
@@ -2069,7 +2517,8 @@ const measurementLimits = new Map([['bust',[35,180]], ['under',[35,180]],
 for (const s of ['left','right']) {
   measurementLimits.set(s+'_spread',[0,100]);
   measurementLimits.set(s+'_selfFold',[.1,20]);
-  for (const [key,,min,max] of [supportControl,thicknessControl,...markerControls])
+  for (const key of ['pocketWidth','pocketHeight']) measurementLimits.set(s+'_'+key,[40,220]);
+  for (const [key,,min,max] of [supportControl,tensionControl,thicknessControl,...markerControls])
     measurementLimits.set(key.replace('*',s),[min,max]);
   measurementLimits.set(s+'_baseWidth',[1,35]);
   measurementLimits.set(s+'_snN',[.1,100]);
@@ -2151,7 +2600,7 @@ function patientControls() {
   const options = {'unknown':'未确定','glandular':'腺体为主','mixed':'混合型','fatty':'脂肪为主'};
   const selected=sides().map(s=>state.tissue[s]||'unknown');
   buttonRow(tissue,options,selected[0]===selected.at(-1)?selected[0]:'',key=>edit(()=>{
-    // UI examples only. They do not encode measured stiffness or a diagnosis.
+    // Scenario presets only. Ultrasound layers override inferred composition.
     for (const s of sides()) {
       state.tissue[s]=key;
       state.values[s+'_spread']={unknown:50,glandular:35,mixed:50,fatty:65}[key];
@@ -2159,7 +2608,7 @@ function patientControls() {
   }));
   tissue.insertAdjacentHTML('beforeend','<p>请依据医生已有评估记录。乳房含腺体、结缔组织和脂肪，外观和围度无法判定成分。未评估请选“未确定”。</p>');
   slider(tissue,['*_spread','形变分散程度',0,100,'%',1,50]);
-  tissue.insertAdjacentHTML('beforeend','<p>类型只设置演示初值，未经临床标定。</p>');
+  tissue.insertAdjacentHTML('beforeend','<p>类型设置分散程度初值，并估计未测组织的腺体与脂肪比例。优先使用分层实测值。</p>');
 }
 
 function goToStep(key) {
@@ -2367,7 +2816,7 @@ function connectControls() {
     goToStep('before');
   };
   document.addEventListener('keydown',e=>{
-    if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z' && e.target.tagName!=='INPUT') {
+    if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z' && !['INPUT','TEXTAREA'].includes(e.target.tagName)) {
       e.preventDefault();
       $(e.shiftKey?'redo':'undo').click();
     }
@@ -2405,6 +2854,7 @@ function connectControls() {
         }
         const [min,max]=limits.get(key);
         if (!Number.isFinite(value)||value<min||value>max) throw Error();
+        if (/_pocket(Width|Height)$/.test(key) && !Number.isInteger(value*10)) throw Error();
       }
       for (const [key,code] of Object.entries(next.refs)) {
         if (!['left','right'].includes(key) || (code!=='' &&
@@ -2418,11 +2868,12 @@ function connectControls() {
       }
       const plan={values:next.values,refs:next.refs,tissue:next.tissue,
         coverageModes:next.coverageModes??{},markers:next.markers??{}};
-      evaluate(plan);
+      // Validate before modifying history and render that same solve.
+      const loaded=evaluate(plan);
       remember();
       state=plan;
       xray=false;
-      refresh();
+      refresh(loaded);
       side='both'; inspectionSide='left'; preop='measure'; guideMode='tape';
       if (part!=='chest') document.querySelector('#parts [data-part=chest]').click();
       goToStep(hasImplants?'result':'before');
@@ -2528,7 +2979,27 @@ async function start() {
   meta.shape=shapeModel;
   meta.febio=fields;
   meta.catalog = implantCatalog;
-  evaluate = createGeometryEditor(meta);
+  meta.implantTuning = implantTuning;
+  const params=new URLSearchParams(location.hash.startsWith('#review=')?location.hash.slice(1):location.search);
+  const review=params.get('review');
+  let journal={book:new Map()};
+  try { journal=await implantReview.openBook(); }
+  catch { /* Export remains available if the browser has blocked IndexedDB. */ }
+  const editor=createGeometryEditor(meta);
+  evaluate=review===null?implantReview.protect(meta,editor,confirmedImplants,journal.book):editor;
+  if (review===null && journal.reload) window.addEventListener('focus',async()=>{
+    // Re-reading the review book must not repeat a material solve on
+    // every tab switch or on returning from the file picker.
+    const code=state.refs.left;
+    const stamp=()=>{
+      const row=journal.book.get(code);
+      return row?.decision==='approved' ? row.stamp : null;
+    };
+    const previous=stamp();
+    try { await journal.reload(); }
+    catch { return; }
+    if (code && state.refs.left===code && state.refs.right===code && previous!==stamp()) refresh();
+  });
   const list=document.createElement('datalist');
   list.id='catalog';
   for (const group of meta.catalog) {
@@ -2541,8 +3012,8 @@ async function start() {
   if (!current.geometry.attributes.position) return;
 
   connectControls();
-  panel();
-  frame(false);
+  if (review!==null) reviewMode(review,params.get('wide')==='1',journal);
+  else {panel(); frame(false);}
   $('message').hidden = true;
   render();
 }

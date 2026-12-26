@@ -11,7 +11,10 @@ const meta = JSON.parse(gunzipSync(Buffer.from(load('assets/body.js', 'bodyArchi
 meta.catalog = load('assets/catalog.js', 'implantCatalog');
 meta.shape = load('assets/shape.js', 'shapeModel');
 meta.febio = JSON.parse(gunzipSync(Buffer.from(load('assets/febio.js', 'febioArchive'), 'base64')));
-const {createGeometryEditor,implantSection,implantProfile} = load('geometry.js', '({createGeometryEditor,implantSection,implantProfile})');
+meta.implantTuning = load('assets/implant-tuning.js','implantTuning');
+const {createGeometryEditor,implantSection,implantProfile} = runInNewContext(
+  ['mechanics.js','tissue.js','contact.js','geometry.js'].map(name=>readFileSync(join(__dirname,'..',name),'utf8')).join('\n')+
+  '\n({createGeometryEditor,implantSection,implantProfile})');
 const evaluate = createGeometryEditor(meta);
 const curve = {body_000:-1, body_001:1.4};
 
@@ -122,23 +125,7 @@ test('胸廓和胸前两次拟合叠加后，极端输入也不会使三角面�
   }
 });
 
-// Intersect a front-view ray with the actual triangles, independently of the
-// editor's tape, support estimate and implant-local clearance checks.
-function frontAt(v,x,y) {
-  let z=-Infinity;
-  for (let i=0;i<meta.indices.length;i+=3) {
-    const a=3*meta.indices[i], b=3*meta.indices[i+1], c=3*meta.indices[i+2];
-    const dx=x-v[a], dy=y-v[a+1];
-    const ux=v[b]-v[a], uy=v[b+1]-v[a+1], vx=v[c]-v[a], vy=v[c+1]-v[a+1];
-    const det=ux*vy-uy*vx;
-    if (det<=0) continue;
-    const u=(dx*vy-dy*vx)/det, w=(ux*dy-uy*dx)/det;
-    if (u<0 || w<0 || u+w>1) continue;
-    z=Math.max(z,(1-u-w)*v[a+2]+u*v[b+2]+w*v[c+2]);
-  }
-  assert.ok(Number.isFinite(z));
-  return z;
-}
+const frontAt=require('./front.cjs').frontAt.bind(null,meta);
 
 test('形态归零后恢复原方案，改变形态时植入预览保留术前网格', () => {
   const values={...curve,bust:100,under:80,left_projection:5}, refs={left:'ERSD-300Q'};
@@ -470,9 +457,15 @@ test('植入后下缘形成双侧圆弧，最低点位于下围附着处前方',
     assert.equal(result.measurements[1][1],pre.measurements[0][1]);
     assert.ok(Buffer.from(result.buffer,12*meta.vertices).equals(Buffer.from(pre.buffer)));
     const v=new Float32Array(result.buffer,0,3*meta.vertices);
-    for (const {center:[cx],sign,under,implant,previewNipple} of Object.values(result.anatomy)) {
+    for (const {center:[cx],sign,under,implant,previewNipple,mechanics} of Object.values(result.anatomy)) {
       assert.ok(!implant.outOfBounds);
-      const height=(u,d)=>below(v,cx+sign*(12+u)/1000,implant.z+d/1000,under);
+      // The shallow support now lies under the tissue. A horizontal ray
+      // on its medial side could sample the abdomen instead of the breast.
+      // Follow the tilted transverse plane at a fixed normal depth.
+      const height=(u,d)=>{
+        const z=mechanics.inset ? (d-u*sign*Math.sin(implant.yaw))/Math.cos(implant.yaw) : d;
+        return below(v,cx+sign*(12+u)/1000,implant.z+z/1000,under);
+      };
       const low=height(0,32);
       assert.ok(height(-40,32)>low+6 && height(40,32)>low+6);
       if (dims.bust===85) {
@@ -494,12 +487,15 @@ test('对侧换成超大规格不改变本侧的体表或透视可见性', () =>
   for (const side of ['left','right']) {
     const other=side==='left'?'right':'left';
     const single=evaluate({values,refs:{[side]:'ERSF-500Q'}});
-    const pair=evaluate({values,refs:{[side]:'ERSF-500Q',[other]:'ERSC-725Q'}});
-    assert.equal(pair.anatomy[other].implant.outOfBounds,true);
-    assert.ok(!pair.anatomy[side].implant.outOfBounds);
-    const v=new Float32Array(single.buffer), w=new Float32Array(pair.buffer);
-    for (const id of meta.patches[side][0]) {
-      for (let k=3*id;k<3*id+3;k++) assert.equal(v[k],w[k]);
+    // Include the former limit case as well as a still-restricted product.
+    for (const [code,blocked] of [['ERSC-725Q',false],['ERSF-775Q',true]]) {
+      const pair=evaluate({values,refs:{[side]:'ERSF-500Q',[other]:code}});
+      assert.equal(!!pair.anatomy[other].implant.outOfBounds,blocked);
+      assert.ok(!pair.anatomy[side].implant.outOfBounds);
+      const v=new Float32Array(single.buffer), w=new Float32Array(pair.buffer);
+      for (const id of meta.patches[side][0]) {
+        for (let k=3*id;k<3*id+3;k++) assert.equal(v[k],w[k]);
+      }
     }
   }
 });
@@ -528,12 +524,14 @@ test('外上缘折角回归，水平每 1° 扫一圈，俯仰从 −90° 至 90
     const v=new Float32Array(buffer), check=new Uint8Array(meta.vertices);
     for (const {implant:m} of Object.values(anatomy)) assert.ok(!m.outOfBounds,code);
     for (const id of ids) {
-      const {implant:m,sign}=v[3*id]>0?anatomy.left:anatomy.right;
+      const {implant:m,sign,mechanics}=v[3*id]>0?anatomy.left:anatomy.right;
       const dx=v[3*id]-m.x, dy=v[3*id+1]-m.y, dz=v[3*id+2]-m.z;
       const axial=Math.sin(m.yaw)*dx+Math.cos(m.yaw)*dz;
       const u=2000*sign*(Math.cos(m.yaw)*dx-Math.sin(m.yaw)*dz)/m.width;
       const h=2000*(Math.cos(m.pitch)*dy+Math.sin(m.pitch)*axial)/m.height;
-      const forward=Math.cos(m.pitch)*axial-Math.sin(m.pitch)*dy;
+      // Keep the previous skin-based region of interest. Moving the
+      // support under the skin must not add the stationary axillary fold.
+      const forward=Math.cos(m.pitch)*axial-Math.sin(m.pitch)*dy-mechanics.inset/1000;
       check[id]=weights[id]>=.04 && u>=.2 && h>.18 && Math.hypot(u,h)<=1.4 && forward>.001;
     }
     const limit=bust===85?15:19;

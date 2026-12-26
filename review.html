@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11161d">
+  <title>假体逐款审核 · BreastEnhanceStudio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="audit.css?v=review3">
+  <script defer src="assets/catalog.js"></script>
+  <script defer src="assets/confirmed.js?v=review3"></script>
+  <script defer src="assets/audit.js?v=review3"></script>
+  <script defer src="review.js?v=review3"></script>
+  <script defer src="audit.js?v=review3"></script>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="index.html"><svg viewBox="0 0 36 38" width="30" height="32" aria-hidden="true">
+      <path d="M18 2 33 10.5v17L18 36 3 27.5v-17L18 2M3 10.5l15 8.6 15-8.6M18 19v17M3 27.5 18 19l15 8.5"/>
+    </svg><span><b>BreastEnhance</b>Studio</span></a>
+    <nav aria-label="查看其他页面">
+      <a class="recheckLink" href="recheck.html">68 款复核</a>
+      <a href="docs/review.png" target="_blank" rel="noopener">300 cc 对照图 ↗</a>
+      <a href="docs/review-115.png" target="_blank" rel="noopener">115 mm 对照图 ↗</a>
+      <a href="index.html">返回编辑器</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div><h1>站立位逐款审核</h1><p>默认曲线体型 · 双侧同款 · 覆盖 20 mm · 支撑与预张力各 50% · 腔隙跟随底盘</p></div>
+    <button type="button" id="download">导出筛选结果 ↓</button>
+  </div>
+  <div id="counts" role="group" aria-label="按审核状态筛选"></div>
+  <details class="explain">
+    <summary id="summary">什么是包覆限制？</summary>
+    <p>所有型号都按侧检查。程序沿假体轴向查找到达的第一层体表，原始采样点需保留 4 mm 绘图余量，外侧另加 2 mm 检查带。这个余量用于防止透视穿面，与输入的术前覆盖厚度分开。只有未通过的一侧隐藏假体，仍可查看体表。<a href="recheck.html">查看原受限型号和分侧依据 ↗</a></p>
+    <p>每款按 648 个视角检查细分表面的接缝、相邻面和轮廓。外缘、凹面、下皱襞转角上限分别为 15°、20°、30°，相邻面夹角上限为 20°。外壳积分误差须小于 0.05 cc，两侧各自的体表增量残差须小于 0.1 cc，另以整个人体的封闭网格复算增量。</p>
+    <p>自动通过表示本版的图形和数值检查合格。人工确认只记录当前版本的默认轮廓，每次复查仍使用相同判据。宽体型测试另用整体缩放 +15%、整体丰满度 +2σ 的合成体型。切换图像不会修改现有方案。</p>
+    <p>体表增量取左侧积分，误差取双侧最大绝对值。另测九个高度的胸骨中线偏移，在仰视轮廓上分别检查内外侧弧度，拦截连乳、尖顶、过平台阶和同款双侧明显失衡。</p>
+  </details>
+  <search class="filters" aria-label="筛选假体">
+    <div class="search"><label for="search">搜索型号或系列</label><input id="search" name="search" type="search" placeholder="如 ERSD-300Q、CPG 321" autocomplete="off"></div>
+    <button type="button" id="moreFilters" aria-controls="options" aria-expanded="false">筛选</button>
+    <div id="options">
+      <div><label for="shape">外形</label><select id="shape" name="shape"><option value="">全部外形</option><option value="round">圆形</option><option value="anatomic">水滴形</option></select></div>
+      <div><label for="base">底宽</label><select id="base" name="base"><option value="">全部底宽</option></select></div>
+      <div><label for="sort">排序</label><select id="sort" name="sort"><option value="original">核对顺序</option><option value="width">底宽从小到大</option><option value="volume">容量从小到大</option><option value="projection">凸度从低到高</option></select></div>
+      <button type="button" id="clearFilters">清除筛选</button>
+    </div>
+  </search>
+  <div class="tools">
+    <output id="total" aria-live="polite"></output>
+    <div><button type="button" id="clearPicked" hidden>清空对比</button><button type="button" id="compare" disabled aria-pressed="false">对比所选 0 / 4</button></div>
+  </div>
+  <div id="mobileAngles" role="group" aria-label="全部对照图视角">
+    <button type="button" data-view="0" aria-pressed="false">正面</button>
+    <button type="button" data-view="45" aria-pressed="true">斜面</button>
+    <button type="button" data-view="90" aria-pressed="false">侧面</button>
+    <button type="button" data-view="all" aria-pressed="false">三视图</button>
+  </div>
+  <div id="list" data-view="45"></div>
+  <div id="pages"><button type="button" id="prev">上一页</button><span id="pageNo"></span><button type="button" id="next">下一页</button></div>
+</main>
+</body>
+</html>

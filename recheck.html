@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11161d">
+  <title>原受限型号复核 · BreastEnhanceStudio</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="audit.css?v=review3">
+  <script defer src="assets/catalog.js"></script>
+  <link rel="stylesheet" href="recheck.css?v=review3">
+  <script defer src="assets/audit.js?v=review3"></script>
+  <script defer src="assets/recheck.js?v=review3"></script>
+  <script defer src="recheck.js?v=review3"></script>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="index.html"><svg viewBox="0 0 36 38" width="30" height="32" aria-hidden="true">
+      <path d="M18 2 33 10.5v17L18 36 3 27.5v-17L18 2M3 10.5l15 8.6 15-8.6M18 19v17M3 27.5 18 19l15 8.5"/>
+    </svg><span><b>BreastEnhance</b>Studio</span></a>
+    <nav aria-label="查看其他页面">
+      <a href="docs/contours.png">术前轮廓对照 ↗</a>
+      <a href="review.html">全部 508 款</a>
+      <a href="index.html">返回编辑器</a>
+    </nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div><h1>原受限型号复核</h1>
+      <p>默认曲线体型 · 双侧同款 · 覆盖 20 mm · 支撑与预张力各 50% · 腔隙跟随底盘</p>
+    </div>
+    <button type="button" id="download">导出 CSV ↓</button>
+  </div>
+  <div id="counts" role="group" aria-label="按原因筛选"></div>
+  <p id="context"></p>
+  <details class="explain">
+    <summary>如何区分旧算法的迭代限制和固定区域冲突？</summary>
+    <p>每侧都保留相同的原始体型、围度、假体规格、位置和方向、组织压缩目标。分别重放旧版、仅修正术前中线、仅更新扩散与接触求解、应用全部改动。导出 CSV 可查看每侧的四组结果。</p>
+    <p>透视检查沿假体轴向寻找第一层体表，要求原始采样点留有 4 mm 绘图余量，外侧多查 2 mm。这两个数值与术前输入的覆盖厚度含义不同。没有通过的一侧隐藏透视，仍可查看体表。</p>
+    <p><b>旧迭代限制</b>　原来先补间隙再调体积，两步可能相互抵消。旧采样没有发现固定面冲突。新版按受载厚度分散组织，再联立求解体积与接触。</p>
+    <p><b>原固定区冲突</b>　假体本体采样射线碰到原先不能移动的三角面，间距小于 4 mm。新版允许同侧邻近组织沿体表距离逐渐减小位移，胸骨和下围固定点仍保持约束。</p>
+    <p><b>仅外缘检查带</b>　只在外侧额外 2 mm 的检查带上找到固定面冲突。复核保留这条检查带。这里的冲突反映旧模型可移动区域的边界，不能据此判断临床适配性。</p>
+    <p>每一款都要通过独立射线检查、体积检查、648 个视角的曲面检查和仰视弧顶复核。扩展距离沿术前体表量取，最大位移是扩展区顶点移动的直线距离，两者均为计算结果。</p>
+    <p>以下每款均另有宽体型测试，使用整体缩放 +15%、整体丰满度 +2σ。宽体型结果单独存放，不计入默认体型通过数。</p>
+  </details>
+  <div class="query">
+    <input id="search" type="search" placeholder="搜索型号或品牌" aria-label="搜索型号或品牌" autocomplete="off">
+    <select id="sort" aria-label="排序方式">
+      <option value="priority">旧固定面冲突优先</option><option value="width">底宽从小到大</option>
+      <option value="volume">容量从小到大</option><option value="original">原审核顺序</option>
+    </select>
+    <button id="clear" type="button">重置</button>
+    <span role="status" id="total"></span>
+  </div>
+  <div class="columns" aria-hidden="true"><span>型号与容量</span><span>宽 × 高 × 凸度 · mm</span>
+    <span>超出基底 · 左 / 右 mm</span><span>原限制 · 左 / 右</span><span>默认体型复核</span></div>
+  <div id="records"></div>
+  <noscript>请启用 JavaScript 加载本地复核数据。</noscript>
+</main>
+<footer class="wrap">展开每行查看旧版停算原因、两侧复算结果、同机位三视图与三维核对入口。</footer>
+</body>
+</html>

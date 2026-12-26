@@ -1,0 +1,28 @@
+name: Preview regression
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: preview-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  geometry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [commit, paired, left, right, tissue, tension, pocket]
+    env:
+      JOBS: 2
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 25.9.0
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: google-chrome --version
+      - run: npm run test:${{ matrix.suite }}

@@ -1,0 +1,191 @@
+{
+  "ERSM-430Q": {
+    "foldPasses": 2
+  },
+  "ERSD-525Q": {
+    "foldPasses": 2
+  },
+  "ERSD-575Q": {
+    "foldPasses": 5
+  },
+  "ERSD-625Q": {
+    "foldPasses": 5
+  },
+  "ERSF-700Q": {
+    "foldPasses": 5
+  },
+  "ERSF-775Q": {
+    "foldPasses": 5
+  },
+  "350-5001BC": {
+    "foldPasses": 2
+  },
+  "350-5501BC": {
+    "foldPasses": 5
+  },
+  "350-6001BC": {
+    "foldPasses": 5
+  },
+  "350-7001BC": {
+    "foldPasses": 5
+  },
+  "350-6504BC": {
+    "foldPasses": 5
+  },
+  "350-7004BC": {
+    "foldPasses": 5
+  },
+  "350-8004BC": {
+    "foldPasses": 5
+  },
+  "354-5007": {
+    "foldPasses": 2
+  },
+  "354-5507": {
+    "foldPasses": 5
+  },
+  "354-6007": {
+    "foldPasses": 5
+  },
+  "354-5001": {
+    "foldPasses": 5
+  },
+  "354-5501": {
+    "foldPasses": 2
+  },
+  "354-6001": {
+    "foldPasses": 5
+  },
+  "354-7001": {
+    "foldPasses": 5
+  },
+  "354-4650": {
+    "foldPasses": 5
+  },
+  "354-4700": {
+    "foldPasses": 5
+  },
+  "354-4800": {
+    "foldPasses": 5
+  },
+  "354-5509": {
+    "foldPasses": 5
+  },
+  "354-6009": {
+    "foldPasses": 5
+  },
+  "324-5500": {
+    "foldPasses": 5
+  },
+  "324-5550": {
+    "foldPasses": 2
+  },
+  "324-5600": {
+    "foldPasses": 5
+  },
+  "324-4650": {
+    "foldPasses": 5
+  },
+  "SMPX605C": {
+    "foldPasses": 5
+  },
+  "SMPX645C": {
+    "foldPasses": 5
+  },
+  "SMPX755C": {
+    "foldPasses": 5
+  },
+  "TMPX605C": {
+    "foldPasses": 5
+  },
+  "TMPX645C": {
+    "foldPasses": 5
+  },
+  "TMPX755C": {
+    "foldPasses": 5
+  },
+  "SMPX-560": {
+    "foldPasses": 5
+  },
+  "SMPX-605": {
+    "foldPasses": 5
+  },
+  "SMPX-630": {
+    "foldPasses": 5
+  },
+  "SMPX-645": {
+    "foldPasses": 5
+  },
+  "SMPX-685": {
+    "foldPasses": 5
+  },
+  "SMPX-755": {
+    "foldPasses": 5
+  },
+  "SMHX-630": {
+    "foldPasses": 5
+  },
+  "SMHX-700": {
+    "foldPasses": 5
+  },
+  "SMHX-775": {
+    "foldPasses": 5
+  },
+  "SHPX-700": {
+    "foldPasses": 3,
+    "foldBand": 42
+  },
+  "SHPX-755": {
+    "foldPasses": 5,
+    "foldBand": 31
+  },
+  "SHPX-790": {
+    "foldPasses": 5,
+    "foldBand": 31
+  },
+  "TMPX-560": {
+    "foldPasses": 5
+  },
+  "TMPX-605": {
+    "foldPasses": 5
+  },
+  "TMPX-630": {
+    "foldPasses": 5
+  },
+  "TMPX-645": {
+    "foldPasses": 5
+  },
+  "TMPX-685": {
+    "foldPasses": 5
+  },
+  "TMPX-755": {
+    "foldPasses": 5
+  },
+  "334-1651": {
+    "foldPasses": 5
+  },
+  "354-1608": {
+    "foldPasses": 5
+  },
+  "354-1708": {
+    "foldPasses": 5
+  },
+  "334-1453": {
+    "foldPasses": 5
+  },
+  "334-1503": {
+    "foldPasses": 5
+  },
+  "334-1553": {
+    "foldPasses": 5
+  },
+  "334-1409": {
+    "foldPasses": 5
+  },
+  "334-1459": {
+    "foldPasses": 5
+  },
+  "334-1509": {
+    "foldPasses": 5
+  }
+}

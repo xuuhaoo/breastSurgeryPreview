@@ -1,0 +1,28 @@
+#!/bin/sh
+# Check the exact staged or pushed tree, including partial staging. Never
+# overwrite the working copy, its review data or the user's browser profile.
+set -eu
+tree=$1
+phase=$2
+root=$(git rev-parse --show-toplevel)
+receipt=$(git rev-parse --path-format=absolute --git-path preview-tested-tree)
+work=$(mktemp -d "${TMPDIR:-/tmp}/preview-check.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+git archive --format=tar --output="$work/tree.tar" "$tree"
+tar -xf "$work/tree.tar" -C "$work"
+if [ ! -d "$root/node_modules/playwright-core" ] || ! cmp -s "$root/package-lock.json" "$work/package-lock.json"; then
+  echo '测试依赖与待检查的版本不一致。请在相应版本运行 npm ci。' >&2
+  exit 1
+fi
+ln -s "$root/node_modules" "$work/node_modules"
+cd "$work"
+if [ "$phase" = commit ]; then
+  npm run test:commit
+  printf '%s\n' "$tree" > "$receipt"
+elif [ -f "$receipt" ] && [ "$(cat "$receipt")" = "$tree" ]; then
+  # The same tree passed the numerical and UI suite at commit time.
+  npm run test:surfaces
+else
+  npm test
+fi
